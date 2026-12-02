@@ -1,0 +1,121 @@
+{
+  "steps": [
+    {
+      "args": [
+        "task",
+        "create",
+        "Linked",
+        "--issue",
+        "https://github.com/o/r/issues/12",
+        "--human"
+      ],
+      "exit": 0,
+      "stdout": "created #4 Linked\nlinked: https://github.com/o/r/issues/12\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "task",
+        "external-links",
+        "4",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "[\n  {\n    \"id\": \"link0003\",\n    \"taskId\": \"task0002\",\n    \"resourceType\": \"url\",\n    \"externalId\": \"https://github.com/o/r/issues/12\",\n    \"url\": \"https://github.com/o/r/issues/12\",\n    \"title\": null,\n    \"integrationType\": null,\n    \"createdAt\": \"2026-01-01T00:00:11.000Z\",\n    \"updatedAt\": \"2026-01-01T00:00:11.000Z\"\n  }\n]\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "task",
+        "create",
+        "Pull",
+        "--issue",
+        "https://github.com/o/r/pull/7",
+        "--json"
+      ],
+      "exit": 1,
+      "stdout": "{\n  \"error\": \"--issue \\\"https://github.com/o/r/pull/7\\\" is not a GitHub issue URL (https://github.com/\\u003cowner\\u003e/\\u003crepo\\u003e/issues/\\u003cn\\u003e)\"\n}\n",
+      "stderr": "Error: --issue \"https://github.com/o/r/pull/7\" is not a GitHub issue URL (https://github.com/<owner>/<repo>/issues/<n>)\n"
+    },
+    {
+      "args": [
+        "task",
+        "create",
+        "Blank",
+        "--issue",
+        "",
+        "--json"
+      ],
+      "exit": 1,
+      "stdout": "{\n  \"error\": \"--issue \\\"\\\" is not a GitHub issue URL (https://github.com/\\u003cowner\\u003e/\\u003crepo\\u003e/issues/\\u003cn\\u003e)\"\n}\n",
+      "stderr": "Error: --issue \"\" is not a GitHub issue URL (https://github.com/<owner>/<repo>/issues/<n>)\n"
+    },
+    {
+      "args": [
+        "task",
+        "ls",
+        "--human"
+      ],
+      "exit": 0,
+      "stdout": "#1    [high       ] to-do         Write the parser\n#4    [medium     ] to-do         Linked\n#2    [no-priority] in-progress   Ship it\n",
+      "stderr": "(1 done / planned / archived task left out; --all to include them)\n"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "path": "/project/proj-alpha",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/task/tasks/proj-alpha",
+      "query": ""
+    },
+    {
+      "method": "POST",
+      "path": "/task/proj-alpha",
+      "query": "",
+      "body": {
+        "title": "Linked",
+        "description": "",
+        "priority": "medium",
+        "status": "to-do"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/external-link/task/task0002",
+      "query": "",
+      "body": {
+        "url": "https://github.com/o/r/issues/12"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/task/tasks/proj-alpha",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/project/proj-alpha",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/external-link/task/task0002",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/project/proj-alpha",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/task/tasks/proj-alpha",
+      "query": ""
+    }
+  ],
+  "files": {}
+}

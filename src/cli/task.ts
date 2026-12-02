@@ -407,6 +407,12 @@ export const taskCommand = {
           usage: "create the task even when an open task names the same reference",
           defaultValue: "false",
         },
+        {
+          name: "issue",
+          type: "string" as const,
+          usage: "GitHub issue URL to link to the new task, as an external link",
+          defaultValue: "",
+        },
         allowArchivedFlag,
       ],
       run: async ({ args, flags, changed, app }: RunContext<App>) => {
@@ -418,6 +424,7 @@ export const taskCommand = {
         const title = changed.has("title")
           ? wantedTitle(String(flags.title ?? ""))
           : wantedTitle(args.join(" "), "empty title");
+        const issue = changed.has("issue") ? issueUrl(String(flags.issue ?? ""), "--issue") : "";
         apiKey(app);
         const wanted: NewTask = {
           title,
@@ -483,6 +490,16 @@ export const taskCommand = {
         });
         // After the create, since the warning is about a task that now exists.
         if (!force) warnSimilar(wanted.title, existing, closed);
+        if (issue !== "") {
+          try {
+            await createExternalLink(task.id, { url: issue });
+          } catch (e) {
+            // The task exists, so the message names it, as the attach below does.
+            throw new Error(
+              `created #${task.number} ${task.title} but could not link ${issue}: ${(e as Error).message}`,
+            );
+          }
+        }
         if (attach) {
           try {
             await attachTask(app, session, task, next);
@@ -495,6 +512,7 @@ export const taskCommand = {
           }
         }
         app.out.human(`created #${task.number} ${task.title}`);
+        if (issue !== "") app.out.human(`linked: ${issue}`);
         if (attach) app.out.human(`attached: #${task.number} ${task.title}`);
         app.out.data(task);
       },
@@ -1970,6 +1988,20 @@ const knownPriority = (priority: string): string => {
 // server takes whitespace, and a task whose title is one space is a task nobody
 // can pick out of a board listing. The words after create are not --title, so
 // they are refused under their own name.
+// The one form an issue link takes, so the check that reads the links back can
+// tell an issue from any other URL without guessing.
+const ISSUE_URL = /^https:\/\/github\.com\/([^/\s]+)\/([^/\s]+)\/issues\/(\d+)$/;
+
+const issueUrl = (value: string, flag: string): string => {
+  const url = value.trim();
+  if (!ISSUE_URL.test(url)) {
+    throw new Error(
+      `${flag} ${JSON.stringify(value)} is not a GitHub issue URL (https://github.com/<owner>/<repo>/issues/<n>)`,
+    );
+  }
+  return url;
+};
+
 const wantedTitle = (title: string, refusal = "empty --title"): string => {
   if (title.trim() === "") throw new Error(refusal);
   return title;

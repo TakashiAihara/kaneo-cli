@@ -1,0 +1,69 @@
+{
+  "steps": [
+    {
+      "args": [
+        "task",
+        "create",
+        "Linked",
+        "--issue",
+        "https://github.com/o/r/issues/12",
+        "--json"
+      ],
+      "exit": 1,
+      "stdout": "{\n  \"error\": \"created #4 Linked but could not link https://github.com/o/r/issues/12: POST /api/external-link/task/task0002: 500: injected failure\"\n}\n",
+      "stderr": "Error: created #4 Linked but could not link https://github.com/o/r/issues/12: POST /api/external-link/task/task0002: 500: injected failure\n"
+    },
+    {
+      "args": [
+        "task",
+        "ls",
+        "--human"
+      ],
+      "exit": 0,
+      "stdout": "#1    [high       ] to-do         Write the parser\n#4    [medium     ] to-do         Linked\n#2    [no-priority] in-progress   Ship it\n",
+      "stderr": "(1 done / planned / archived task left out; --all to include them)\n"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "path": "/project/proj-alpha",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/task/tasks/proj-alpha",
+      "query": ""
+    },
+    {
+      "method": "POST",
+      "path": "/task/proj-alpha",
+      "query": "",
+      "body": {
+        "title": "Linked",
+        "description": "",
+        "priority": "medium",
+        "status": "to-do"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/external-link/task/task0002",
+      "query": "",
+      "body": {
+        "url": "https://github.com/o/r/issues/12"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/project/proj-alpha",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/task/tasks/proj-alpha",
+      "query": ""
+    }
+  ],
+  "files": {}
+}

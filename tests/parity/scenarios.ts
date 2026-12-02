@@ -1434,6 +1434,26 @@ export const SCENARIOS: Scenario[] = [
     ],
   },
   { name: "task create bad priority", steps: [["task", "create", "x", "--priority", "huge", "--json"]] },
+  // --issue lands as an external link on the new task; anything but a GitHub
+  // issue URL is refused before a request, so no task is left behind.
+  {
+    name: "task create with an issue",
+    steps: [
+      ["task", "create", "Linked", "--issue", "https://github.com/o/r/issues/12", "--human"],
+      ["task", "external-links", "4", "--json"],
+      ["task", "create", "Pull", "--issue", "https://github.com/o/r/pull/7", "--json"],
+      ["task", "create", "Blank", "--issue", "", "--json"],
+      ["task", "ls", "--human"],
+    ],
+  },
+  {
+    name: "task create names the task when the issue link fails",
+    failOn: "^POST /external-link/",
+    steps: [
+      ["task", "create", "Linked", "--issue", "https://github.com/o/r/issues/12", "--json"],
+      ["task", "ls", "--human"],
+    ],
+  },
   // --title gives the title as task update takes it; given with words too, or
   // with neither, the create is refused before anything is asked.
   {

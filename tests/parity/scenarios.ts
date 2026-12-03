@@ -1434,6 +1434,77 @@ export const SCENARIOS: Scenario[] = [
     ],
   },
   { name: "task create bad priority", steps: [["task", "create", "x", "--priority", "huge", "--json"]] },
+  // link check ties an issue to the task its session was attached to through
+  // the mark the configured command prints for the session id. One issue each:
+  // unlinked (fixed by --fix), already linked, carrying no mark, and carrying
+  // the mark of a session that sat on two tasks; the pull request is left out.
+  {
+    name: "link check",
+    config: { session_stamp_command: `printf '%s' "$KANEO_SESSION_ID" | cut -c1-6 | tr a-z A-Z` },
+    seed: {
+      comments: [
+        { taskId: "task-a1", content: "<!-- kn:session id=aaa111-one host=h cwd=/w branch=b state=running enc=1 -->" },
+        { taskId: "task-b1", content: "<!-- kn:session id=bbb222-two host=h cwd=/w branch=b state=closed enc=1 -->" },
+        { taskId: "task-a2", content: "<!-- kn:session id=ccc333-two host=h cwd=/w branch=b state=closed enc=1 -->" },
+        { taskId: "task-a3", content: "<!-- kn:session id=ccc333-two host=h cwd=/w branch=b state=closed enc=1 -->" },
+      ],
+      externalLinks: [{ taskId: "task-b1", url: "https://github.com/o/r/issues/2", title: null }],
+      githubIssues: {
+        "o/r": [
+          { number: 1, title: "Unlinked", body: "body\n\nsid: AAA111" },
+          { number: 2, title: "Linked", body: "sid: BBB222" },
+          { number: 3, title: "By hand", body: null },
+          { number: 4, title: "Two tasks", body: "sid: CCC333" },
+          { number: 5, title: "A pull request", body: "sid: AAA111", pr: true },
+        ],
+      },
+    },
+    steps: [
+      ["link", "check", "--repo", "o/r", "--human"],
+      ["link", "check", "--repo", "o/r", "--fix", "--json"],
+      ["link", "check", "--repo", "o/r", "--human"],
+      ["task", "external-links", "1", "--json"],
+    ],
+  },
+  // Refused before GitHub or the board is read: no --repo, a malformed one, a
+  // bad --since, and no session_stamp_command; then a repository GitHub does not
+  // know answers its 404 rather than an empty list.
+  {
+    name: "link check refuses bad input",
+    steps: [
+      ["link", "check", "--json"],
+      ["link", "check", "--repo", "o/r", "--json"],
+    ],
+  },
+  {
+    name: "link check reports a repository GitHub does not know",
+    config: { session_stamp_command: "echo X" },
+    steps: [
+      ["link", "check", "--repo", "nope", "--json"],
+      ["link", "check", "--repo", "o/r", "--since", "yesterday", "--json"],
+      ["link", "check", "--repo", "o/missing", "--json"],
+    ],
+  },
+  // --issue lands as an external link on the new task; anything but a GitHub
+  // issue URL is refused before a request, so no task is left behind.
+  {
+    name: "task create with an issue",
+    steps: [
+      ["task", "create", "Linked", "--issue", "https://github.com/o/r/issues/12", "--human"],
+      ["task", "external-links", "4", "--json"],
+      ["task", "create", "Pull", "--issue", "https://github.com/o/r/pull/7", "--json"],
+      ["task", "create", "Blank", "--issue", "", "--json"],
+      ["task", "ls", "--human"],
+    ],
+  },
+  {
+    name: "task create names the task when the issue link fails",
+    failOn: "^POST /external-link/",
+    steps: [
+      ["task", "create", "Linked", "--issue", "https://github.com/o/r/issues/12", "--json"],
+      ["task", "ls", "--human"],
+    ],
+  },
   // --title gives the title as task update takes it; given with words too, or
   // with neither, the create is refused before anything is asked.
   {

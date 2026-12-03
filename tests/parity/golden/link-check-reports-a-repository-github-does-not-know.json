@@ -1,0 +1,46 @@
+{
+  "steps": [
+    {
+      "args": [
+        "link",
+        "check",
+        "--repo",
+        "nope",
+        "--json"
+      ],
+      "exit": 1,
+      "stdout": "{\n  \"error\": \"--repo \\\"nope\\\" is not \\u003cowner\\u003e/\\u003crepo\\u003e\"\n}\n",
+      "stderr": "Error: --repo \"nope\" is not <owner>/<repo>\n"
+    },
+    {
+      "args": [
+        "link",
+        "check",
+        "--repo",
+        "o/r",
+        "--since",
+        "yesterday",
+        "--json"
+      ],
+      "exit": 1,
+      "stdout": "{\n  \"error\": \"--since \\\"yesterday\\\" is not a time\"\n}\n",
+      "stderr": "Error: --since \"yesterday\" is not a time\n"
+    },
+    {
+      "args": [
+        "link",
+        "check",
+        "--repo",
+        "o/missing",
+        "--json"
+      ],
+      "exit": 1,
+      "stdout": "{\n  \"error\": \"GET /github/repos/o/missing/issues: 404: {\\\"message\\\":\\\"Not Found\\\"}\"\n}\n",
+      "stderr": "Error: GET /github/repos/o/missing/issues: 404: {\"message\":\"Not Found\"}\n"
+    }
+  ],
+  "requests": [],
+  "files": {
+    ".config/kaneo/config.json": "{\"session_stamp_command\":\"echo X\"}"
+  }
+}

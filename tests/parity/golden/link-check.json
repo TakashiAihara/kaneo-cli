@@ -1,0 +1,261 @@
+{
+  "steps": [
+    {
+      "args": [
+        "link",
+        "check",
+        "--repo",
+        "o/r",
+        "--human"
+      ],
+      "exit": 1,
+      "stdout": "#1     unlinked   Unlinked  -> ALP#1 Write the parser\n#2     linked     Linked  -> BET#1 Beta first\n#3     no-session By hand\n#4     ambiguous  Two tasks  -> ALP#2, ALP#3\n",
+      "stderr": "Error: 1 issue is not linked to the task of the session that wrote it; --fix adds the links\n"
+    },
+    {
+      "args": [
+        "link",
+        "check",
+        "--repo",
+        "o/r",
+        "--fix",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "[\n  {\n    \"issue\": 1,\n    \"url\": \"https://github.com/o/r/issues/1\",\n    \"title\": \"Unlinked\",\n    \"candidates\": [\n      {\n        \"taskId\": \"task-a1\",\n        \"ref\": \"ALP#1\",\n        \"title\": \"Write the parser\"\n      }\n    ],\n    \"result\": \"fixed\",\n    \"task\": {\n      \"taskId\": \"task-a1\",\n      \"ref\": \"ALP#1\",\n      \"title\": \"Write the parser\"\n    }\n  },\n  {\n    \"issue\": 2,\n    \"url\": \"https://github.com/o/r/issues/2\",\n    \"title\": \"Linked\",\n    \"candidates\": [\n      {\n        \"taskId\": \"task-b1\",\n        \"ref\": \"BET#1\",\n        \"title\": \"Beta first\"\n      }\n    ],\n    \"result\": \"linked\",\n    \"task\": {\n      \"taskId\": \"task-b1\",\n      \"ref\": \"BET#1\",\n      \"title\": \"Beta first\"\n    }\n  },\n  {\n    \"issue\": 3,\n    \"url\": \"https://github.com/o/r/issues/3\",\n    \"title\": \"By hand\",\n    \"candidates\": [],\n    \"result\": \"no-session\",\n    \"task\": null\n  },\n  {\n    \"issue\": 4,\n    \"url\": \"https://github.com/o/r/issues/4\",\n    \"title\": \"Two tasks\",\n    \"candidates\": [\n      {\n        \"taskId\": \"task-a2\",\n        \"ref\": \"ALP#2\",\n        \"title\": \"Ship it\"\n      },\n      {\n        \"taskId\": \"task-a3\",\n        \"ref\": \"ALP#3\",\n        \"title\": \"Old news\"\n      }\n    ],\n    \"result\": \"ambiguous\",\n    \"task\": null\n  }\n]\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "link",
+        "check",
+        "--repo",
+        "o/r",
+        "--human"
+      ],
+      "exit": 0,
+      "stdout": "#1     linked     Unlinked  -> ALP#1 Write the parser\n#2     linked     Linked  -> BET#1 Beta first\n#3     no-session By hand\n#4     ambiguous  Two tasks  -> ALP#2, ALP#3\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "task",
+        "external-links",
+        "1",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "[\n  {\n    \"id\": \"link0006\",\n    \"taskId\": \"task-a1\",\n    \"resourceType\": \"url\",\n    \"externalId\": \"https://github.com/o/r/issues/1\",\n    \"url\": \"https://github.com/o/r/issues/1\",\n    \"title\": \"Unlinked\",\n    \"integrationType\": null,\n    \"createdAt\": \"2026-01-01T00:00:13.000Z\",\n    \"updatedAt\": \"2026-01-01T00:00:13.000Z\"\n  }\n]\n",
+      "stderr": ""
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "path": "/auth/organization/list",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/project",
+      "query": "?includeArchived=true&workspaceId=ws-main"
+    },
+    {
+      "method": "GET",
+      "path": "/project",
+      "query": "?includeArchived=true&workspaceId=ws-other"
+    },
+    {
+      "method": "GET",
+      "path": "/task/tasks/proj-alpha",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/task/tasks/proj-beta",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/task/tasks/proj-old",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/comment/task-a1",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/comment/task-a2",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/comment/task-a3",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/comment/task-b1",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/external-link/task/task-a1",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/external-link/task/task-b1",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/auth/organization/list",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/project",
+      "query": "?includeArchived=true&workspaceId=ws-main"
+    },
+    {
+      "method": "GET",
+      "path": "/project",
+      "query": "?includeArchived=true&workspaceId=ws-other"
+    },
+    {
+      "method": "GET",
+      "path": "/task/tasks/proj-alpha",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/task/tasks/proj-beta",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/task/tasks/proj-old",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/comment/task-a1",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/comment/task-a2",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/comment/task-a3",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/comment/task-b1",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/external-link/task/task-a1",
+      "query": ""
+    },
+    {
+      "method": "POST",
+      "path": "/external-link/task/task-a1",
+      "query": "",
+      "body": {
+        "url": "https://github.com/o/r/issues/1",
+        "title": "Unlinked"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/external-link/task/task-b1",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/auth/organization/list",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/project",
+      "query": "?includeArchived=true&workspaceId=ws-main"
+    },
+    {
+      "method": "GET",
+      "path": "/project",
+      "query": "?includeArchived=true&workspaceId=ws-other"
+    },
+    {
+      "method": "GET",
+      "path": "/task/tasks/proj-alpha",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/task/tasks/proj-beta",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/task/tasks/proj-old",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/comment/task-a1",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/comment/task-a2",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/comment/task-a3",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/comment/task-b1",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/external-link/task/task-a1",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/external-link/task/task-b1",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/task/tasks/proj-alpha",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/project/proj-alpha",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/external-link/task/task-a1",
+      "query": ""
+    }
+  ],
+  "files": {
+    ".config/kaneo/config.json": "{\"session_stamp_command\":\"printf '%s' \\\"$KANEO_SESSION_ID\\\" | cut -c1-6 | tr a-z A-Z\"}"
+  }
+}

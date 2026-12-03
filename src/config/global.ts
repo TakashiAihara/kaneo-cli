@@ -22,6 +22,11 @@ export type GlobalConfig = {
   repos?: Record<string, string | string[]>;
   owners?: Record<string, string>;
   hooks?: Record<string, string>;
+  // A shell command that prints the mark a session leaves on what it writes
+  // elsewhere (an issue body), given the session id in KANEO_SESSION_ID. `link
+  // check` runs it for every session a task names to tell which session wrote an
+  // issue; the mark's shape is the user's convention, so it is not built in.
+  sessionStampCommand?: string;
   // Where this was loaded from, which `kaneo context` reports.
   path: string;
 };
@@ -44,6 +49,7 @@ type File = {
   repos?: Record<string, string | string[]>;
   owners?: Record<string, string>;
   hooks?: Record<string, string>;
+  session_stamp_command?: string;
 };
 
 // The Go types the file is decoded into. Their names are the ones a decode
@@ -79,6 +85,7 @@ const GLOBAL: GoType = {
     { name: "repos", type: stringMap(PROJECT_IDS) },
     { name: "owners", type: stringMap(STRING) },
     { name: "hooks", type: stringMap(STRING) },
+    { name: "session_stamp_command", type: STRING },
   ],
 };
 
@@ -132,6 +139,7 @@ export const loadGlobal = (path: string): GlobalConfig => {
     repos: file.repos ?? undefined,
     owners: file.owners ?? undefined,
     hooks: file.hooks ?? undefined,
+    sessionStampCommand: file.session_stamp_command ?? undefined,
   };
 };
 

@@ -62,6 +62,9 @@ export type Seed = {
   // A rule names its column by slug here, since the seeded columns' ids are only
   // handed out when the fake starts.
   workflowRules?: { projectId: string; integrationType: string; eventType: string; columnSlug: string }[];
+  // Issues the GitHub stand-in answers for `link check`, keyed by owner/repo.
+  // A pull request is listed among them, as GitHub's issues route lists both.
+  githubIssues?: Record<string, { number: number; title: string; body: string | null; state?: string; pr?: boolean }[]>;
   // A link without an integration is one a person added by hand.
   externalLinks?: {
     taskId: string;
@@ -1730,6 +1733,38 @@ export function startFake(seed: Seed, opts: FakeOptions = {}) {
       return new Response(null, { status: 200 });
     }
     const path = url.pathname.replace(/^\/api/, "");
+
+    // GitHub, for `link check`: the runner points GITHUB_API_URL at /github.
+    // One issue a page, so the Link header's next page is followed.
+    const gh = /^\/github\/repos\/([^/]+\/[^/]+)\/issues$/.exec(url.pathname);
+    if (req.method === "GET" && gh) {
+      if (req.headers.get("authorization") !== "Bearer gh-test-token")
+        return new Response("Bad credentials", { status: 401 });
+      const all = seed.githubIssues?.[gh[1]!];
+      if (all === undefined) return new Response('{"message":"Not Found"}', { status: 404 });
+      const page = Number(url.searchParams.get("page") ?? "1");
+      const item = all[page - 1];
+      const headers: Record<string, string> = { "content-type": "application/json" };
+      if (page < all.length) {
+        const nextUrl = new URL(url);
+        nextUrl.searchParams.set("page", String(page + 1));
+        headers.link = `<${nextUrl}>; rel="next"`;
+      }
+      const rows =
+        item === undefined
+          ? []
+          : [
+              {
+                number: item.number,
+                title: item.title,
+                body: item.body,
+                state: item.state ?? "open",
+                html_url: `https://github.com/${gh[1]}/${item.pr ? "pull" : "issues"}/${item.number}`,
+                ...(item.pr ? { pull_request: {} } : {}),
+              },
+            ];
+      return new Response(JSON.stringify(rows), { headers });
+    }
 
     // Storage answers the presigned uploads and the asset reads, and neither
     // is the API: the upload takes the file's bytes with no key, the asset

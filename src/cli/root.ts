@@ -29,6 +29,7 @@ import { integrationCommand } from "./integration";
 import { taskCommand } from "./task";
 import { boardCommand } from "./board";
 import { sessionCommand } from "./session";
+import { linkCommand } from "./link";
 import { activityCommand } from "./activity";
 import { commentCommand } from "./comment";
 import { notificationCommand } from "./notification";
@@ -128,6 +129,7 @@ export const rootCommand = (): { root: Command<App> } => {
     taskCommand,
     boardCommand,
     sessionCommand,
+    linkCommand,
     commentCommand,
     notificationCommand,
     activityCommand,

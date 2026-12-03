@@ -102,6 +102,8 @@ export async function runScenario(bin: string[], s: Scenario): Promise<ScenarioR
       HOME: home,
       XDG_CONFIG_HOME: join(home, ".config"),
       KANEO_API_URL: fake.url,
+      GITHUB_API_URL: `${fake.url}/github`,
+      GH_TOKEN: "gh-test-token",
       KANEO_API_KEY: "test-key",
       KANEO_WORKSPACE: WS,
       KANEO_PROJECT: P1,

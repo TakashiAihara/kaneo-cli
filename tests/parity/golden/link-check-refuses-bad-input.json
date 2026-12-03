@@ -1,0 +1,28 @@
+{
+  "steps": [
+    {
+      "args": [
+        "link",
+        "check",
+        "--json"
+      ],
+      "exit": 1,
+      "stdout": "{\n  \"error\": \"--repo is required\"\n}\n",
+      "stderr": "Error: --repo is required\n"
+    },
+    {
+      "args": [
+        "link",
+        "check",
+        "--repo",
+        "o/r",
+        "--json"
+      ],
+      "exit": 1,
+      "stdout": "{\n  \"error\": \"set session_stamp_command in <HOME>/.config/kaneo/config.json\"\n}\n",
+      "stderr": "Error: set session_stamp_command in <HOME>/.config/kaneo/config.json\n"
+    }
+  ],
+  "requests": [],
+  "files": {}
+}

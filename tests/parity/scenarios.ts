@@ -1492,6 +1492,12 @@ export const SCENARIOS: Scenario[] = [
     config: { required_links: { [P1]: "" } },
     steps: [["task", "create", "x", "--link", "https://example.com/x", "--json"]],
   },
+  // So is a prefix every link would start with, such as a scheme alone.
+  {
+    name: "task create in a project mapped to a prefix with no host",
+    config: { required_links: { [P1]: "https:/" } },
+    steps: [["task", "create", "x", "--link", "https://example.com/x", "--json"]],
+  },
   // --title gives the title as task update takes it; given with words too, or
   // with neither, the create is refused before anything is asked.
   {

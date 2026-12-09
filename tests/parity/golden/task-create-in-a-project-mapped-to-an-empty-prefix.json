@@ -10,8 +10,8 @@
         "--json"
       ],
       "exit": 1,
-      "stdout": "{\n  \"error\": \"required_links in the config maps project proj-alpha to an empty prefix\"\n}\n",
-      "stderr": "Error: required_links in the config maps project proj-alpha to an empty prefix\n"
+      "stdout": "{\n  \"error\": \"required_links in the config maps project proj-alpha to \\\"\\\", which is not an http or https URL\"\n}\n",
+      "stderr": "Error: required_links in the config maps project proj-alpha to \"\", which is not an http or https URL\n"
     }
   ],
   "requests": [

@@ -2020,19 +2020,24 @@ const httpUrl = (value: string, flag: string): string => {
 };
 
 // Refuses a create in a project that required_links maps to a prefix when
-// --link does not start with it, and says whether the project requires one. The project is the resolved id, since that is
-// what the config is keyed by whichever slug or name the caller typed. The
-// link has to run past the prefix, since the prefix alone names no ticket, and
-// an empty prefix is refused rather than read as "any link", which would let a
-// typo in the config switch the requirement off unnoticed.
+// --link does not start with it, and says whether the project requires one.
+// The project is the resolved id, since that is what the config is keyed by
+// whichever slug or name the caller typed. The link has to run past the
+// prefix, since the prefix alone names no ticket. A prefix that is not an
+// http(s) URL with a host (empty, `https`, `https:/`) is refused as a broken
+// entry: every link would start with it, so a typo would switch the
+// requirement off unnoticed.
 const refuseMissingLink = (required: Record<string, string> | undefined, projectId: string, link: string): boolean => {
   const prefix = required?.[projectId];
   if (prefix === undefined) return false;
-  if (prefix.trim() === "")
-    throw new Error(`required_links in the config maps project ${projectId} to an empty prefix`);
+  if (!/^https?:\/\/[^/\s]/i.test(prefix) || !URL.canParse(prefix)) {
+    throw new Error(
+      `required_links in the config maps project ${projectId} to ${JSON.stringify(prefix)}, which is not an http or https URL`,
+    );
+  }
   // Parsed as the link is, so a prefix written with an upper-case host or a
   // default port still meets the links that point under it.
-  const base = URL.canParse(prefix) ? new URL(prefix).href : prefix;
+  const base = new URL(prefix).href;
   if (link.startsWith(base) && link.length > base.length) return true;
   throw new Error(
     `project ${projectId} requires --link to a URL under ${prefix} (required_links in the config)` +

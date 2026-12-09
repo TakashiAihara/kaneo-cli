@@ -186,6 +186,8 @@ describe("a write whose reply cannot be read", () => {
     expect(deletes).toEqual([]);
     const ls = await kaneo("task", "ls", "--human");
     expect(ls.stdout).toContain("Tracked");
+    const links = await kaneo("task", "external-links", "4", "--json");
+    expect(JSON.parse(links.stdout).map((l: { url: string }) => l.url)).toEqual(["https://app.clickup.com/t/86abc"]);
   }, 30_000);
 
   test("a reply that can be read is not touched", async () => {

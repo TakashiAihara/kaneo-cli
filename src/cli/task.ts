@@ -427,7 +427,9 @@ export const taskCommand = {
         const title = changed.has("title")
           ? wantedTitle(String(flags.title ?? ""))
           : wantedTitle(args.join(" "), "empty title");
-        const link = changed.has("link") ? httpUrl(String(flags.link ?? ""), "--link") : "";
+        // Stored as the parsed href, so `https:host/x` is written as the link a
+        // browser opens and an upper-case scheme or host still meets the prefix.
+        const link = changed.has("link") ? new URL(httpUrl(String(flags.link ?? ""), "--link")).href : "";
         apiKey(app);
         const wanted: NewTask = {
           title,
@@ -2022,7 +2024,7 @@ const refuseMissingLink = (required: Record<string, string> | undefined, project
     throw new Error(`required_links in the config maps project ${projectId} to an empty prefix`);
   if (link.startsWith(prefix) && link.length > prefix.length) return true;
   throw new Error(
-    `project ${projectId} requires --link starting with ${prefix} (required_links in the config)` +
+    `project ${projectId} requires --link to a URL under ${prefix} (required_links in the config)` +
       (link === "" ? "" : `; got ${link}`),
   );
 };

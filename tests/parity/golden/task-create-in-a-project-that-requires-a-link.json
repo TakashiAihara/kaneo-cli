@@ -8,8 +8,8 @@
         "--json"
       ],
       "exit": 1,
-      "stdout": "{\n  \"error\": \"project proj-alpha requires --link starting with https://app.clickup.com/t/ (required_links in the config)\"\n}\n",
-      "stderr": "Error: project proj-alpha requires --link starting with https://app.clickup.com/t/ (required_links in the config)\n"
+      "stdout": "{\n  \"error\": \"project proj-alpha requires --link to a URL under https://app.clickup.com/t/ (required_links in the config)\"\n}\n",
+      "stderr": "Error: project proj-alpha requires --link to a URL under https://app.clickup.com/t/ (required_links in the config)\n"
     },
     {
       "args": [
@@ -21,8 +21,8 @@
         "--json"
       ],
       "exit": 1,
-      "stdout": "{\n  \"error\": \"project proj-alpha requires --link starting with https://app.clickup.com/t/ (required_links in the config); got https://example.com/x\"\n}\n",
-      "stderr": "Error: project proj-alpha requires --link starting with https://app.clickup.com/t/ (required_links in the config); got https://example.com/x\n"
+      "stdout": "{\n  \"error\": \"project proj-alpha requires --link to a URL under https://app.clickup.com/t/ (required_links in the config); got https://example.com/x\"\n}\n",
+      "stderr": "Error: project proj-alpha requires --link to a URL under https://app.clickup.com/t/ (required_links in the config); got https://example.com/x\n"
     },
     {
       "args": [
@@ -34,8 +34,8 @@
         "--json"
       ],
       "exit": 1,
-      "stdout": "{\n  \"error\": \"project proj-alpha requires --link starting with https://app.clickup.com/t/ (required_links in the config); got https://app.clickup.com/t/\"\n}\n",
-      "stderr": "Error: project proj-alpha requires --link starting with https://app.clickup.com/t/ (required_links in the config); got https://app.clickup.com/t/\n"
+      "stdout": "{\n  \"error\": \"project proj-alpha requires --link to a URL under https://app.clickup.com/t/ (required_links in the config); got https://app.clickup.com/t/\"\n}\n",
+      "stderr": "Error: project proj-alpha requires --link to a URL under https://app.clickup.com/t/ (required_links in the config); got https://app.clickup.com/t/\n"
     },
     {
       "args": [
@@ -47,8 +47,8 @@
         "--json"
       ],
       "exit": 1,
-      "stdout": "{\n  \"error\": \"project proj-alpha requires --link starting with https://app.clickup.com/t/ (required_links in the config)\"\n}\n",
-      "stderr": "Error: project proj-alpha requires --link starting with https://app.clickup.com/t/ (required_links in the config)\n"
+      "stdout": "{\n  \"error\": \"project proj-alpha requires --link to a URL under https://app.clickup.com/t/ (required_links in the config)\"\n}\n",
+      "stderr": "Error: project proj-alpha requires --link to a URL under https://app.clickup.com/t/ (required_links in the config)\n"
     },
     {
       "args": [
@@ -60,8 +60,8 @@
         "--json"
       ],
       "exit": 1,
-      "stdout": "{\n  \"error\": \"project proj-alpha requires --link starting with https://app.clickup.com/t/ (required_links in the config)\"\n}\n",
-      "stderr": "Error: project proj-alpha requires --link starting with https://app.clickup.com/t/ (required_links in the config)\n"
+      "stdout": "{\n  \"error\": \"project proj-alpha requires --link to a URL under https://app.clickup.com/t/ (required_links in the config)\"\n}\n",
+      "stderr": "Error: project proj-alpha requires --link to a URL under https://app.clickup.com/t/ (required_links in the config)\n"
     },
     {
       "args": [
@@ -74,6 +74,54 @@
       ],
       "exit": 0,
       "stdout": "created #4 Tracked\nlinked: https://app.clickup.com/t/86abc\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "task",
+        "create",
+        "Shouted",
+        "--link",
+        "HTTPS://APP.clickup.com/t/86def",
+        "--human"
+      ],
+      "exit": 0,
+      "stdout": "created #5 Shouted\nlinked: https://app.clickup.com/t/86def\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "task",
+        "create",
+        "No slashes",
+        "--link",
+        "https:app.clickup.com/t/86ghi",
+        "--human"
+      ],
+      "exit": 0,
+      "stdout": "created #6 No slashes\nlinked: https://app.clickup.com/t/86ghi\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "task",
+        "external-links",
+        "5",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "[\n  {\n    \"id\": \"link0005\",\n    \"taskId\": \"task0004\",\n    \"resourceType\": \"url\",\n    \"externalId\": \"https://app.clickup.com/t/86def\",\n    \"url\": \"https://app.clickup.com/t/86def\",\n    \"title\": null,\n    \"integrationType\": null,\n    \"createdAt\": \"2026-01-01T00:00:13.000Z\",\n    \"updatedAt\": \"2026-01-01T00:00:13.000Z\"\n  }\n]\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "task",
+        "external-links",
+        "6",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "[\n  {\n    \"id\": \"link0007\",\n    \"taskId\": \"task0006\",\n    \"resourceType\": \"url\",\n    \"externalId\": \"https://app.clickup.com/t/86ghi\",\n    \"url\": \"https://app.clickup.com/t/86ghi\",\n    \"title\": null,\n    \"integrationType\": null,\n    \"createdAt\": \"2026-01-01T00:00:15.000Z\",\n    \"updatedAt\": \"2026-01-01T00:00:15.000Z\"\n  }\n]\n",
       "stderr": ""
     },
     {
@@ -96,7 +144,7 @@
         "--human"
       ],
       "exit": 0,
-      "stdout": "#1    [high       ] to-do         Write the parser\n#4    [medium     ] to-do         Tracked\n#2    [no-priority] in-progress   Ship it\n",
+      "stdout": "#1    [high       ] to-do         Write the parser\n#4    [medium     ] to-do         Tracked\n#5    [medium     ] to-do         Shouted\n#6    [medium     ] to-do         No slashes\n#2    [no-priority] in-progress   Ship it\n",
       "stderr": "(1 done / planned / archived task left out; --all to include them)\n"
     }
   ],
@@ -194,6 +242,94 @@
       "body": {
         "url": "https://app.clickup.com/t/86abc"
       }
+    },
+    {
+      "method": "GET",
+      "path": "/project/proj-alpha",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/task/tasks/proj-alpha",
+      "query": ""
+    },
+    {
+      "method": "POST",
+      "path": "/task/proj-alpha",
+      "query": "",
+      "body": {
+        "title": "Shouted",
+        "description": "",
+        "priority": "medium",
+        "status": "to-do"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/external-link/task/task0004",
+      "query": "",
+      "body": {
+        "url": "https://app.clickup.com/t/86def"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/project/proj-alpha",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/task/tasks/proj-alpha",
+      "query": ""
+    },
+    {
+      "method": "POST",
+      "path": "/task/proj-alpha",
+      "query": "",
+      "body": {
+        "title": "No slashes",
+        "description": "",
+        "priority": "medium",
+        "status": "to-do"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/external-link/task/task0006",
+      "query": "",
+      "body": {
+        "url": "https://app.clickup.com/t/86ghi"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/task/tasks/proj-alpha",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/project/proj-alpha",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/external-link/task/task0004",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/task/tasks/proj-alpha",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/project/proj-alpha",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/external-link/task/task0006",
+      "query": ""
     },
     {
       "method": "GET",

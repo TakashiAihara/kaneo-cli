@@ -132,7 +132,7 @@ A `repos` entry takes either one project id or a list of them, because a workspa
 
 The match is a plain string prefix, so end the prefix with `/` to keep `https://app.clickup.com.example` out, and the link has to run past it. An empty prefix is refused as a broken entry. `--force` does not lift the requirement. If the link cannot be added, the task just created is deleted again; if that delete fails too, the error names the task and both failures.
 
-It is read by this CLI only: a task created from the web UI or another client is not checked, and neither is `task duplicate` or `task move` into the project.
+It is read by this CLI only: a task created from the web UI or another client is not checked, and neither is `task duplicate`, `task import` or `task move` into the project.
 
 A finished project leaves the board by being archived, not by being edited out of `repos`:
 

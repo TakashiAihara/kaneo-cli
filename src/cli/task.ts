@@ -18,6 +18,7 @@ import {
   getTaskDescription,
   listMembers,
   afterWrite,
+  TimestampError,
   createTask,
   deleteRelation,
   deleteTask,
@@ -499,8 +500,15 @@ export const taskCommand = {
         if (!force) warnSimilar(wanted.title, existing, closed);
         if (link !== "") {
           try {
-            await createExternalLink(task.id, { url: link });
+            await afterWrite(
+              `linked ${link} to #${task.number}`,
+              `\`kaneo task external-links ${shellWord(String(task.number))} -p ${shellWord(task.projectId)}\` shows it`,
+              createExternalLink(task.id, { url: link }),
+            );
           } catch (e) {
+            // The link was written and only its reply could not be read, so
+            // the task holds its link and is not deleted.
+            if (e instanceof TimestampError) throw e;
             const why = (e as Error).message;
             // A project that requires the link must not keep a task without
             // one, which is the state required_links exists to prevent, so the
@@ -1996,7 +2004,7 @@ const knownPriority = (priority: string): string => {
 // An external link as the server would store it, so only an absolute http(s)
 // URL: a bare word would be kept as a link nobody can open. Shared by --link
 // and external-links --add, so the two flags that write the same thing accept
-// the same values; --link then stores the parsed href, --add the value as typed.
+// the same values. --link then stores the parsed href and --add the value as typed.
 const httpUrl = (value: string, flag: string): string => {
   const url = value.trim();
   let parsed: URL;

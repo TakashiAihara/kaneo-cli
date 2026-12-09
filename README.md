@@ -120,6 +120,20 @@ Both maps match owner and repository names without regard to case, as GitHub tre
 
 A `repos` entry takes either one project id or a list of them, because a workspace holds any number of projects and one repository can have work on several. `board` then shows a section per project. Everything else acts on one board, so in a repository mapped to several it asks which: `--project` or `KANEO_PROJECT` names it, and either of those also narrows `board` to that one.
 
+`required_links` maps a project id to a URL prefix. `task create` in that project refuses, before anything is written, unless `--link` gives a URL starting with the prefix; the URL is added to the new task as an external link. It keeps a project tracked in another system from gaining a task that points nowhere:
+
+```json
+{
+  "required_links": {
+    "project-id": "https://app.clickup.com/t/"
+  }
+}
+```
+
+Both the link and the prefix are parsed as URLs and then compared as a string prefix, so the case of the scheme and host does not matter. End the prefix with `/` to keep `https://app.clickup.com.example` out; the link has to run past it. A prefix that is not an `http://` or `https://` URL with a host (empty, `https`, `https:/`) is refused as a broken entry. `--force` does not lift the requirement. If the link cannot be added, the task just created is deleted again; if that delete fails too, the error names the task and both failures.
+
+It is read by this CLI only: a task created from the web UI or another client is not checked, and neither is `task duplicate`, `task import` or `task move` into the project.
+
 A finished project leaves the board by being archived, not by being edited out of `repos`:
 
 ```bash

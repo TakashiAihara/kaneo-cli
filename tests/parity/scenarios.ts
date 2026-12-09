@@ -1434,6 +1434,81 @@ export const SCENARIOS: Scenario[] = [
     ],
   },
   { name: "task create bad priority", steps: [["task", "create", "x", "--priority", "huge", "--json"]] },
+  // --link is added as an external link after the create; a value that is no
+  // http(s) URL is refused before any request.
+  {
+    name: "task create with a link",
+    steps: [
+      ["task", "create", "Linked", "--link", "https://app.clickup.com/t/86abc", "--human"],
+      ["task", "external-links", "4", "--json"],
+      ["task", "create", "x", "--link", "app.clickup.com/t/86abc", "--json"],
+    ],
+  },
+  // A project required_links maps to a prefix refuses a create whose --link is
+  // missing or starts elsewhere, before anything is written, and takes one that
+  // matches. A project the map does not name is unaffected, and so is the slug
+  // or name a caller types, since the map is keyed by the resolved id.
+  {
+    name: "task create in a project that requires a link",
+    config: { required_links: { [P1]: "https://app.clickup.com/t/" } },
+    steps: [
+      ["task", "create", "No link", "--json"],
+      ["task", "create", "Elsewhere", "--link", "https://example.com/x", "--json"],
+      ["task", "create", "Prefix only", "--link", "https://app.clickup.com/t/", "--json"],
+      ["task", "create", "By slug", "-p", "ALP", "--json"],
+      ["task", "create", "By name", "-p", "Alpha", "--json"],
+      ["task", "create", "Tracked", "--link", "https://app.clickup.com/t/86abc", "--human"],
+      ["task", "create", "Shouted", "--link", "HTTPS://APP.clickup.com/t/86def", "--human"],
+      ["task", "create", "No slashes", "--link", "https:app.clickup.com/t/86ghi", "--human"],
+      ["task", "external-links", "5", "--json"],
+      ["task", "external-links", "6", "--json"],
+      ["task", "create", "Other project", "-p", P2, "--human"],
+      ["task", "ls", "--human"],
+    ],
+  },
+  // A link that cannot be added leaves no task behind in a project that
+  // requires it; elsewhere the task is kept and named.
+  {
+    name: "task create deletes the task when a required link fails",
+    config: { required_links: { [P1]: "https://app.clickup.com/t/" } },
+    failOn: "^POST /external-link/",
+    steps: [
+      ["task", "create", "Tracked", "--link", "https://app.clickup.com/t/86abc", "--json"],
+      ["task", "create", "Elsewhere", "-p", P2, "--link", "https://example.com/x", "--json"],
+      ["task", "ls", "--all", "--human"],
+      ["task", "ls", "-p", P2, "--all", "--human"],
+    ],
+  },
+  // The prefix is compared as a parsed URL, as the link is, so the case of its
+  // scheme and host does not matter.
+  {
+    name: "task create under a prefix written in upper case",
+    config: { required_links: { [P1]: "HTTPS://APP.CLICKUP.COM/t/" } },
+    steps: [["task", "create", "Tracked", "--link", "https://app.clickup.com/t/86abc", "--human"]],
+  },
+  // When the delete fails too, the task is left behind and both failures are
+  // named, so the caller knows what to remove by hand.
+  {
+    name: "task create names both failures when the delete after a failed link fails",
+    config: { required_links: { [P1]: "https://app.clickup.com/t/" } },
+    failOn: "^(POST /external-link/|DELETE /task/)",
+    steps: [
+      ["task", "create", "Tracked", "--link", "https://app.clickup.com/t/86abc", "--json"],
+      ["task", "ls", "--human"],
+    ],
+  },
+  // An empty prefix is a broken entry, refused rather than read as "any link".
+  {
+    name: "task create in a project mapped to an empty prefix",
+    config: { required_links: { [P1]: "" } },
+    steps: [["task", "create", "x", "--link", "https://example.com/x", "--json"]],
+  },
+  // So is a prefix every link would start with, such as a scheme alone.
+  {
+    name: "task create in a project mapped to a prefix with no host",
+    config: { required_links: { [P1]: "https:/" } },
+    steps: [["task", "create", "x", "--link", "https://example.com/x", "--json"]],
+  },
   // --title gives the title as task update takes it; given with words too, or
   // with neither, the create is refused before anything is asked.
   {

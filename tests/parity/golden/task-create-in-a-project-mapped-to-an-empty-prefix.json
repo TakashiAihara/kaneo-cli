@@ -1,0 +1,27 @@
+{
+  "steps": [
+    {
+      "args": [
+        "task",
+        "create",
+        "x",
+        "--link",
+        "https://example.com/x",
+        "--json"
+      ],
+      "exit": 1,
+      "stdout": "{\n  \"error\": \"required_links in the config maps project proj-alpha to \\\"\\\", which is not an http or https URL\"\n}\n",
+      "stderr": "Error: required_links in the config maps project proj-alpha to \"\", which is not an http or https URL\n"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "path": "/project/proj-alpha",
+      "query": ""
+    }
+  ],
+  "files": {
+    ".config/kaneo/config.json": "{\"required_links\":{\"proj-alpha\":\"\"}}"
+  }
+}

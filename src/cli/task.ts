@@ -18,6 +18,7 @@ import {
   getTaskDescription,
   listMembers,
   afterWrite,
+  TimestampError,
   createTask,
   deleteRelation,
   deleteTask,
@@ -335,7 +336,10 @@ export const taskCommand = {
         "would do it, which is what keeps the new number from having to be carried by\n" +
         "hand to the next command. A title naming a reference an open task already\n" +
         "names refuses the create unless --force is given; a title merely worded like\n" +
-        "one is created, with the tasks it resembles reported on stderr.",
+        "one is created, with the tasks it resembles reported on stderr.\n\n" +
+        "--link adds the URL to the new task as an external link. A project listed\n" +
+        "under required_links in the config refuses a create whose --link does not\n" +
+        "start with the prefix it is mapped to, before anything is written.",
       // Several words are one title: `task create fix the parser` is one task,
       // not three. --title is the other way to give it, as task update takes it,
       // so the arguments are checked in run, where the flag can be seen.
@@ -407,6 +411,12 @@ export const taskCommand = {
           usage: "create the task even when an open task names the same reference",
           defaultValue: "false",
         },
+        {
+          name: "link",
+          type: "string" as const,
+          usage: "URL to add to the new task as an external link",
+          defaultValue: "",
+        },
         allowArchivedFlag,
       ],
       run: async ({ args, flags, changed, app }: RunContext<App>) => {
@@ -418,6 +428,9 @@ export const taskCommand = {
         const title = changed.has("title")
           ? wantedTitle(String(flags.title ?? ""))
           : wantedTitle(args.join(" "), "empty title");
+        // Stored as the parsed href, so `https:host/x` is written as the link a
+        // browser opens and an upper-case scheme or host still meets the prefix.
+        const link = changed.has("link") ? new URL(httpUrl(String(flags.link ?? ""), "--link")).href : "";
         apiKey(app);
         const wanted: NewTask = {
           title,
@@ -456,10 +469,12 @@ export const taskCommand = {
 
         let existing: Task[] = [];
         let closed: ReadonlySet<string> = new Set();
+        let linkRequired = false;
         const task = await withProject(project(app), async (id) => {
           // Before anything is created or read for the board: an archived
           // project refuses the write unless --allow-archived was passed.
           await guardProject(id, writeAccess(flags));
+          linkRequired = refuseMissingLink(app.global.requiredLinks, id, link);
           // Before anything is created, so a name that matches nobody leaves no
           // task behind. An empty one is no assignee, as it was before names.
           if (wanted.assigneeId !== "")
@@ -483,6 +498,34 @@ export const taskCommand = {
         });
         // After the create, since the warning is about a task that now exists.
         if (!force) warnSimilar(wanted.title, existing, closed);
+        if (link !== "") {
+          try {
+            await afterWrite(
+              `linked ${link} to #${task.number}`,
+              `\`kaneo task external-links ${shellWord(String(task.number))} -p ${shellWord(task.projectId)}\` shows it`,
+              createExternalLink(task.id, { url: link }),
+            );
+          } catch (e) {
+            // The link was written and only its reply could not be read, so
+            // the task holds its link and is not deleted.
+            if (e instanceof TimestampError) throw e;
+            const why = (e as Error).message;
+            // A project that requires the link must not keep a task without
+            // one, which is the state required_links exists to prevent, so the
+            // task just created is deleted. Elsewhere it is kept and named, as
+            // the attach below does.
+            if (!linkRequired)
+              throw new Error(`created #${task.number} ${task.title} but could not link ${link}: ${why}`);
+            try {
+              await deleteTask(task.id);
+            } catch (d) {
+              throw new Error(
+                `created #${task.number} ${task.title} but could not link ${link}: ${why}; deleting it failed too: ${(d as Error).message}`,
+              );
+            }
+            throw new Error(`could not link ${link}, so #${task.number} ${task.title} was deleted again: ${why}`);
+          }
+        }
         if (attach) {
           try {
             await attachTask(app, session, task, next);
@@ -495,6 +538,7 @@ export const taskCommand = {
           }
         }
         app.out.human(`created #${task.number} ${task.title}`);
+        if (link !== "") app.out.human(`linked: ${link}`);
         if (attach) app.out.human(`attached: #${task.number} ${task.title}`);
         app.out.data(task);
       },
@@ -1329,16 +1373,7 @@ export const taskCommand = {
         if (title !== "" && add === "") throw new Error("--title only names a link --add creates");
         let url = "";
         if (add !== "") {
-          url = add.trim();
-          let parsed: URL;
-          try {
-            parsed = new URL(url);
-          } catch {
-            throw new Error(`--add ${JSON.stringify(add)} is not a URL`);
-          }
-          if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-            throw new Error(`--add ${JSON.stringify(add)} is not an http or https URL`);
-          }
+          url = httpUrl(add, "--add");
           if (title.trim().length > 200) throw new Error("--title is longer than 200 characters");
         }
         apiKey(app);
@@ -1964,6 +1999,50 @@ const knownPriority = (priority: string): string => {
     throw new Error(`unknown priority ${JSON.stringify(priority)}; use one of: ${PRIORITIES.join(", ")}`);
   }
   return priority;
+};
+
+// An external link as the server would store it, so only an absolute http(s)
+// URL: a bare word would be kept as a link nobody can open. Shared by --link
+// and external-links --add, so the two flags that write the same thing accept
+// the same values. --link then stores the parsed href and --add the value as typed.
+const httpUrl = (value: string, flag: string): string => {
+  const url = value.trim();
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error(`${flag} ${JSON.stringify(value)} is not a URL`);
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(`${flag} ${JSON.stringify(value)} is not an http or https URL`);
+  }
+  return url;
+};
+
+// Refuses a create in a project that required_links maps to a prefix when
+// --link does not start with it, and says whether the project requires one.
+// The project is the resolved id, since that is what the config is keyed by
+// whichever slug or name the caller typed. The link has to run past the
+// prefix, since the prefix alone names no ticket. A prefix that is not an
+// http(s) URL with a host (empty, `https`, `https:/`) is refused as a broken
+// entry: every link would start with it, so a typo would switch the
+// requirement off unnoticed.
+const refuseMissingLink = (required: Record<string, string> | undefined, projectId: string, link: string): boolean => {
+  const prefix = required?.[projectId];
+  if (prefix === undefined) return false;
+  if (!/^https?:\/\/[^/\s]/i.test(prefix) || !URL.canParse(prefix)) {
+    throw new Error(
+      `required_links in the config maps project ${projectId} to ${JSON.stringify(prefix)}, which is not an http or https URL`,
+    );
+  }
+  // Parsed as the link is, so a prefix written with an upper-case host or a
+  // default port still meets the links that point under it.
+  const base = new URL(prefix).href;
+  if (link.startsWith(base) && link.length > base.length) return true;
+  throw new Error(
+    `project ${projectId} requires --link to a URL under ${prefix} (required_links in the config)` +
+      (link === "" ? "" : `; got ${link}`),
+  );
 };
 
 // A title as it was typed, refused only when it holds nothing to read. The

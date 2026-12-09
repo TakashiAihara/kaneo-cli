@@ -17,12 +17,17 @@ let proxy: ReturnType<typeof Bun.serve>;
 let home: string;
 let config: string;
 let spoil = false;
+// Spoils only the external-link reply, so a create can succeed before it.
+let spoilLink = false;
 let posts: string[] = [];
+let deletes: string[] = [];
 
 beforeEach(() => {
   fake = startFake(SEED);
   spoil = false;
+  spoilLink = false;
   posts = [];
+  deletes = [];
   proxy = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -34,10 +39,14 @@ beforeEach(() => {
         body: req.method === "GET" ? undefined : await req.text(),
       });
       const text = await reply.text();
+      const link = req.method === "POST" && url.pathname.startsWith("/api/external-link/");
       const written =
-        req.method === "POST" && (url.pathname.startsWith("/api/comment/") || url.pathname.startsWith("/api/task/"));
+        link ||
+        (req.method === "POST" && (url.pathname.startsWith("/api/comment/") || url.pathname.startsWith("/api/task/")));
       if (written) posts.push(url.pathname);
-      if (!(written && spoil)) return new Response(text, { status: reply.status, headers: reply.headers });
+      if (req.method === "DELETE") deletes.push(url.pathname);
+      if (!(written && (link ? spoilLink : spoil)))
+        return new Response(text, { status: reply.status, headers: reply.headers });
       return new Response(JSON.stringify({ ...JSON.parse(text), createdAt: "soon" }), {
         status: reply.status,
         headers: { "content-type": "application/json" },
@@ -63,6 +72,13 @@ afterEach(() => {
   fake.stop();
   rmSync(home, { recursive: true, force: true });
 });
+
+// The config with project P1 requiring a link under the prefix.
+const requireLinks = () => {
+  const path = join(config, "kaneo", "config.json");
+  const current = JSON.parse(readFileSync(path, "utf8"));
+  writeFileSync(path, JSON.stringify({ ...current, required_links: { [P1]: "https://app.clickup.com/t/" } }));
+};
 
 const kaneo = async (...args: string[]) => {
   const p = Bun.spawn(["bun", INDEX, ...args], {
@@ -156,6 +172,22 @@ describe("a write whose reply cannot be read", () => {
       "do not run it again, that would repeat the write; `kaneo task ls -p proj-alpha` shows it",
     );
     expect(posts).toEqual(["/api/task/proj-alpha"]);
+  }, 30_000);
+
+  test("task create --link in a required project keeps a task whose link reply cannot be read", async () => {
+    requireLinks();
+    spoilLink = true;
+    const r = await kaneo("task", "create", "Tracked", "--link", "https://app.clickup.com/t/86abc");
+    expect(r.exit).toBe(1);
+    expect(r.stderr).toContain(
+      "linked https://app.clickup.com/t/86abc to #4 on the server, but its reply could not be read",
+    );
+    expect(r.stderr).toContain("`kaneo task external-links 4 -p proj-alpha` shows it");
+    expect(deletes).toEqual([]);
+    const ls = await kaneo("task", "ls", "--human");
+    expect(ls.stdout).toContain("Tracked");
+    const links = await kaneo("task", "external-links", "4", "--json");
+    expect(JSON.parse(links.stdout).map((l: { url: string }) => l.url)).toEqual(["https://app.clickup.com/t/86abc"]);
   }, 30_000);
 
   test("a reply that can be read is not touched", async () => {

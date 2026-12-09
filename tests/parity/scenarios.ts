@@ -1454,10 +1454,32 @@ export const SCENARIOS: Scenario[] = [
     steps: [
       ["task", "create", "No link", "--json"],
       ["task", "create", "Elsewhere", "--link", "https://example.com/x", "--json"],
+      ["task", "create", "Prefix only", "--link", "https://app.clickup.com/t/", "--json"],
+      ["task", "create", "By slug", "-p", "ALP", "--json"],
+      ["task", "create", "By name", "-p", "Alpha", "--json"],
       ["task", "create", "Tracked", "--link", "https://app.clickup.com/t/86abc", "--human"],
       ["task", "create", "Other project", "-p", P2, "--human"],
       ["task", "ls", "--human"],
     ],
+  },
+  // A link that cannot be added leaves no task behind in a project that
+  // requires it; elsewhere the task is kept and named.
+  {
+    name: "task create deletes the task when a required link fails",
+    config: { required_links: { [P1]: "https://app.clickup.com/t/" } },
+    failOn: "^POST /external-link/",
+    steps: [
+      ["task", "create", "Tracked", "--link", "https://app.clickup.com/t/86abc", "--json"],
+      ["task", "create", "Elsewhere", "-p", P2, "--link", "https://example.com/x", "--json"],
+      ["task", "ls", "--all", "--human"],
+      ["task", "ls", "-p", P2, "--all", "--human"],
+    ],
+  },
+  // An empty prefix is a broken entry, refused rather than read as "any link".
+  {
+    name: "task create in a project mapped to an empty prefix",
+    config: { required_links: { [P1]: "" } },
+    steps: [["task", "create", "x", "--link", "https://example.com/x", "--json"]],
   },
   // --title gives the title as task update takes it; given with words too, or
   // with neither, the create is refused before anything is asked.

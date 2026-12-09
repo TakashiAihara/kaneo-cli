@@ -34,8 +34,8 @@
         "--json"
       ],
       "exit": 1,
-      "stdout": "{\n  \"error\": \"--link \\\"app.clickup.com/t/86abc\\\" is not an http(s) URL\"\n}\n",
-      "stderr": "Error: --link \"app.clickup.com/t/86abc\" is not an http(s) URL\n"
+      "stdout": "{\n  \"error\": \"--link \\\"app.clickup.com/t/86abc\\\" is not a URL\"\n}\n",
+      "stderr": "Error: --link \"app.clickup.com/t/86abc\" is not a URL\n"
     }
   ],
   "requests": [

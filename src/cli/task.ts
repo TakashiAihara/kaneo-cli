@@ -427,7 +427,7 @@ export const taskCommand = {
         const title = changed.has("title")
           ? wantedTitle(String(flags.title ?? ""))
           : wantedTitle(args.join(" "), "empty title");
-        const link = changed.has("link") ? linkUrl(String(flags.link ?? "")) : "";
+        const link = changed.has("link") ? httpUrl(String(flags.link ?? ""), "--link") : "";
         apiKey(app);
         const wanted: NewTask = {
           title,
@@ -466,11 +466,12 @@ export const taskCommand = {
 
         let existing: Task[] = [];
         let closed: ReadonlySet<string> = new Set();
+        let linkRequired = false;
         const task = await withProject(project(app), async (id) => {
           // Before anything is created or read for the board: an archived
           // project refuses the write unless --allow-archived was passed.
           await guardProject(id, writeAccess(flags));
-          refuseMissingLink(app.global.requiredLinks, id, link);
+          linkRequired = refuseMissingLink(app.global.requiredLinks, id, link);
           // Before anything is created, so a name that matches nobody leaves no
           // task behind. An empty one is no assignee, as it was before names.
           if (wanted.assigneeId !== "")
@@ -498,10 +499,21 @@ export const taskCommand = {
           try {
             await createExternalLink(task.id, { url: link });
           } catch (e) {
-            // The task exists, so the message names it, as the attach below does.
-            throw new Error(
-              `created #${task.number} ${task.title} but could not link ${link}: ${(e as Error).message}`,
-            );
+            const why = (e as Error).message;
+            // A project that requires the link must not keep a task without
+            // one, which is the state required_links exists to prevent, so the
+            // task just created is deleted. Elsewhere it is kept and named, as
+            // the attach below does.
+            if (!linkRequired)
+              throw new Error(`created #${task.number} ${task.title} but could not link ${link}: ${why}`);
+            try {
+              await deleteTask(task.id);
+            } catch (d) {
+              throw new Error(
+                `created #${task.number} ${task.title} but could not link ${link}: ${why}; deleting it failed too: ${(d as Error).message}`,
+              );
+            }
+            throw new Error(`could not link ${link}, so #${task.number} ${task.title} was deleted again: ${why}`);
           }
         }
         if (attach) {
@@ -1351,16 +1363,7 @@ export const taskCommand = {
         if (title !== "" && add === "") throw new Error("--title only names a link --add creates");
         let url = "";
         if (add !== "") {
-          url = add.trim();
-          let parsed: URL;
-          try {
-            parsed = new URL(url);
-          } catch {
-            throw new Error(`--add ${JSON.stringify(add)} is not a URL`);
-          }
-          if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-            throw new Error(`--add ${JSON.stringify(add)} is not an http or https URL`);
-          }
+          url = httpUrl(add, "--add");
           if (title.trim().length > 200) throw new Error("--title is longer than 200 characters");
         }
         apiKey(app);
@@ -1988,22 +1991,36 @@ const knownPriority = (priority: string): string => {
   return priority;
 };
 
-// A link the server would store as given, so only an absolute http(s) URL: a
-// bare word would be kept as a link nobody can open.
-const linkUrl = (value: string): string => {
+// An external link as the server would store it, so only an absolute http(s)
+// URL: a bare word would be kept as a link nobody can open. Shared by --link
+// and external-links --add, so the two flags that write the same thing accept
+// the same values.
+const httpUrl = (value: string, flag: string): string => {
   const url = value.trim();
-  if (!/^https?:\/\//.test(url) || !URL.canParse(url)) {
-    throw new Error(`--link ${JSON.stringify(value)} is not an http(s) URL`);
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error(`${flag} ${JSON.stringify(value)} is not a URL`);
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(`${flag} ${JSON.stringify(value)} is not an http or https URL`);
   }
   return url;
 };
 
 // Refuses a create in a project that required_links maps to a prefix when
-// --link does not start with it. The project is the resolved id, since that is
-// what the config is keyed by whichever slug or name the caller typed.
-const refuseMissingLink = (required: Record<string, string> | undefined, projectId: string, link: string) => {
+// --link does not start with it, and says whether the project requires one. The project is the resolved id, since that is
+// what the config is keyed by whichever slug or name the caller typed. The
+// link has to run past the prefix, since the prefix alone names no ticket, and
+// an empty prefix is refused rather than read as "any link", which would let a
+// typo in the config switch the requirement off unnoticed.
+const refuseMissingLink = (required: Record<string, string> | undefined, projectId: string, link: string): boolean => {
   const prefix = required?.[projectId];
-  if (prefix === undefined || link.startsWith(prefix)) return;
+  if (prefix === undefined) return false;
+  if (prefix.trim() === "")
+    throw new Error(`required_links in the config maps project ${projectId} to an empty prefix`);
+  if (link.startsWith(prefix) && link.length > prefix.length) return true;
   throw new Error(
     `project ${projectId} requires --link starting with ${prefix} (required_links in the config)` +
       (link === "" ? "" : `; got ${link}`),

@@ -1479,6 +1479,13 @@ export const SCENARIOS: Scenario[] = [
       ["task", "ls", "-p", P2, "--all", "--human"],
     ],
   },
+  // The prefix is compared as a parsed URL, as the link is, so the case of its
+  // scheme and host does not matter.
+  {
+    name: "task create under a prefix written in upper case",
+    config: { required_links: { [P1]: "HTTPS://APP.CLICKUP.COM/t/" } },
+    steps: [["task", "create", "Tracked", "--link", "https://app.clickup.com/t/86abc", "--human"]],
+  },
   // An empty prefix is a broken entry, refused rather than read as "any link".
   {
     name: "task create in a project mapped to an empty prefix",

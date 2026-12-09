@@ -1996,7 +1996,7 @@ const knownPriority = (priority: string): string => {
 // An external link as the server would store it, so only an absolute http(s)
 // URL: a bare word would be kept as a link nobody can open. Shared by --link
 // and external-links --add, so the two flags that write the same thing accept
-// the same values.
+// the same values; --link then stores the parsed href, --add the value as typed.
 const httpUrl = (value: string, flag: string): string => {
   const url = value.trim();
   let parsed: URL;
@@ -2022,7 +2022,10 @@ const refuseMissingLink = (required: Record<string, string> | undefined, project
   if (prefix === undefined) return false;
   if (prefix.trim() === "")
     throw new Error(`required_links in the config maps project ${projectId} to an empty prefix`);
-  if (link.startsWith(prefix) && link.length > prefix.length) return true;
+  // Parsed as the link is, so a prefix written with an upper-case host or a
+  // default port still meets the links that point under it.
+  const base = URL.canParse(prefix) ? new URL(prefix).href : prefix;
+  if (link.startsWith(base) && link.length > base.length) return true;
   throw new Error(
     `project ${projectId} requires --link to a URL under ${prefix} (required_links in the config)` +
       (link === "" ? "" : `; got ${link}`),

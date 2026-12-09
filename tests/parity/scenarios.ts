@@ -1486,6 +1486,17 @@ export const SCENARIOS: Scenario[] = [
     config: { required_links: { [P1]: "HTTPS://APP.CLICKUP.COM/t/" } },
     steps: [["task", "create", "Tracked", "--link", "https://app.clickup.com/t/86abc", "--human"]],
   },
+  // When the delete fails too, the task is left behind and both failures are
+  // named, so the caller knows what to remove by hand.
+  {
+    name: "task create names both failures when the delete after a failed link fails",
+    config: { required_links: { [P1]: "https://app.clickup.com/t/" } },
+    failOn: "^(POST /external-link/|DELETE /task/)",
+    steps: [
+      ["task", "create", "Tracked", "--link", "https://app.clickup.com/t/86abc", "--json"],
+      ["task", "ls", "--human"],
+    ],
+  },
   // An empty prefix is a broken entry, refused rather than read as "any link".
   {
     name: "task create in a project mapped to an empty prefix",

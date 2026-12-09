@@ -22,6 +22,10 @@ export type GlobalConfig = {
   repos?: Record<string, string | string[]>;
   owners?: Record<string, string>;
   hooks?: Record<string, string>;
+  // requiredLinks maps a project id to a URL prefix that every task created in
+  // it through `task create` must be given as --link, so a project tracked in
+  // another system (ClickUp, Jira) cannot gain a task that points nowhere.
+  requiredLinks?: Record<string, string>;
   // Where this was loaded from, which `kaneo context` reports.
   path: string;
 };
@@ -44,6 +48,7 @@ type File = {
   repos?: Record<string, string | string[]>;
   owners?: Record<string, string>;
   hooks?: Record<string, string>;
+  required_links?: Record<string, string>;
 };
 
 // The Go types the file is decoded into. Their names are the ones a decode
@@ -79,6 +84,7 @@ const GLOBAL: GoType = {
     { name: "repos", type: stringMap(PROJECT_IDS) },
     { name: "owners", type: stringMap(STRING) },
     { name: "hooks", type: stringMap(STRING) },
+    { name: "required_links", type: stringMap(STRING) },
   ],
 };
 
@@ -132,6 +138,7 @@ export const loadGlobal = (path: string): GlobalConfig => {
     repos: file.repos ?? undefined,
     owners: file.owners ?? undefined,
     hooks: file.hooks ?? undefined,
+    requiredLinks: file.required_links ?? undefined,
   };
 };
 

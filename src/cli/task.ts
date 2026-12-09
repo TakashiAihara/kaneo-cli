@@ -335,7 +335,10 @@ export const taskCommand = {
         "would do it, which is what keeps the new number from having to be carried by\n" +
         "hand to the next command. A title naming a reference an open task already\n" +
         "names refuses the create unless --force is given; a title merely worded like\n" +
-        "one is created, with the tasks it resembles reported on stderr.",
+        "one is created, with the tasks it resembles reported on stderr.\n\n" +
+        "--link adds the URL to the new task as an external link. A project listed\n" +
+        "under required_links in the config refuses a create whose --link does not\n" +
+        "start with the prefix it is mapped to, before anything is written.",
       // Several words are one title: `task create fix the parser` is one task,
       // not three. --title is the other way to give it, as task update takes it,
       // so the arguments are checked in run, where the flag can be seen.
@@ -407,6 +410,12 @@ export const taskCommand = {
           usage: "create the task even when an open task names the same reference",
           defaultValue: "false",
         },
+        {
+          name: "link",
+          type: "string" as const,
+          usage: "URL to add to the new task as an external link",
+          defaultValue: "",
+        },
         allowArchivedFlag,
       ],
       run: async ({ args, flags, changed, app }: RunContext<App>) => {
@@ -418,6 +427,7 @@ export const taskCommand = {
         const title = changed.has("title")
           ? wantedTitle(String(flags.title ?? ""))
           : wantedTitle(args.join(" "), "empty title");
+        const link = changed.has("link") ? linkUrl(String(flags.link ?? "")) : "";
         apiKey(app);
         const wanted: NewTask = {
           title,
@@ -460,6 +470,7 @@ export const taskCommand = {
           // Before anything is created or read for the board: an archived
           // project refuses the write unless --allow-archived was passed.
           await guardProject(id, writeAccess(flags));
+          refuseMissingLink(app.global.requiredLinks, id, link);
           // Before anything is created, so a name that matches nobody leaves no
           // task behind. An empty one is no assignee, as it was before names.
           if (wanted.assigneeId !== "")
@@ -483,6 +494,16 @@ export const taskCommand = {
         });
         // After the create, since the warning is about a task that now exists.
         if (!force) warnSimilar(wanted.title, existing, closed);
+        if (link !== "") {
+          try {
+            await createExternalLink(task.id, { url: link });
+          } catch (e) {
+            // The task exists, so the message names it, as the attach below does.
+            throw new Error(
+              `created #${task.number} ${task.title} but could not link ${link}: ${(e as Error).message}`,
+            );
+          }
+        }
         if (attach) {
           try {
             await attachTask(app, session, task, next);
@@ -495,6 +516,7 @@ export const taskCommand = {
           }
         }
         app.out.human(`created #${task.number} ${task.title}`);
+        if (link !== "") app.out.human(`linked: ${link}`);
         if (attach) app.out.human(`attached: #${task.number} ${task.title}`);
         app.out.data(task);
       },
@@ -1964,6 +1986,28 @@ const knownPriority = (priority: string): string => {
     throw new Error(`unknown priority ${JSON.stringify(priority)}; use one of: ${PRIORITIES.join(", ")}`);
   }
   return priority;
+};
+
+// A link the server would store as given, so only an absolute http(s) URL: a
+// bare word would be kept as a link nobody can open.
+const linkUrl = (value: string): string => {
+  const url = value.trim();
+  if (!/^https?:\/\//.test(url) || !URL.canParse(url)) {
+    throw new Error(`--link ${JSON.stringify(value)} is not an http(s) URL`);
+  }
+  return url;
+};
+
+// Refuses a create in a project that required_links maps to a prefix when
+// --link does not start with it. The project is the resolved id, since that is
+// what the config is keyed by whichever slug or name the caller typed.
+const refuseMissingLink = (required: Record<string, string> | undefined, projectId: string, link: string) => {
+  const prefix = required?.[projectId];
+  if (prefix === undefined || link.startsWith(prefix)) return;
+  throw new Error(
+    `project ${projectId} requires --link starting with ${prefix} (required_links in the config)` +
+      (link === "" ? "" : `; got ${link}`),
+  );
 };
 
 // A title as it was typed, refused only when it holds nothing to read. The

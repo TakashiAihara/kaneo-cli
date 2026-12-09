@@ -145,6 +145,10 @@ The value is either one project id or a list of them; both forms mean the same t
 
 The key is `owner/repo` rather than a path because a working copy sits at a different absolute path on every machine, while the remote is the same everywhere.
 
+### required link
+
+An entry in the `required_links` table of the global config: a project id mapped to a URL prefix that `task create --link` must start with for a task to be created in that project. The link is stored as the new task's external link. Only this CLI reads the table.
+
 ### archived project
 
 A project the server has stamped with `archivedAt`. `board` leaves it out, `project ls` leaves it out unless asked, and everything about it stays where it was.

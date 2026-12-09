@@ -1,0 +1,139 @@
+{
+  "steps": [
+    {
+      "args": [
+        "task",
+        "create",
+        "No link",
+        "--json"
+      ],
+      "exit": 1,
+      "stdout": "{\n  \"error\": \"project proj-alpha requires --link starting with https://app.clickup.com/t/ (required_links in the config)\"\n}\n",
+      "stderr": "Error: project proj-alpha requires --link starting with https://app.clickup.com/t/ (required_links in the config)\n"
+    },
+    {
+      "args": [
+        "task",
+        "create",
+        "Elsewhere",
+        "--link",
+        "https://example.com/x",
+        "--json"
+      ],
+      "exit": 1,
+      "stdout": "{\n  \"error\": \"project proj-alpha requires --link starting with https://app.clickup.com/t/ (required_links in the config); got https://example.com/x\"\n}\n",
+      "stderr": "Error: project proj-alpha requires --link starting with https://app.clickup.com/t/ (required_links in the config); got https://example.com/x\n"
+    },
+    {
+      "args": [
+        "task",
+        "create",
+        "Tracked",
+        "--link",
+        "https://app.clickup.com/t/86abc",
+        "--human"
+      ],
+      "exit": 0,
+      "stdout": "created #4 Tracked\nlinked: https://app.clickup.com/t/86abc\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "task",
+        "create",
+        "Other project",
+        "-p",
+        "proj-beta",
+        "--human"
+      ],
+      "exit": 0,
+      "stdout": "created #2 Other project\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "task",
+        "ls",
+        "--human"
+      ],
+      "exit": 0,
+      "stdout": "#1    [high       ] to-do         Write the parser\n#4    [medium     ] to-do         Tracked\n#2    [no-priority] in-progress   Ship it\n",
+      "stderr": "(1 done / planned / archived task left out; --all to include them)\n"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "path": "/project/proj-alpha",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/project/proj-alpha",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/project/proj-alpha",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/task/tasks/proj-alpha",
+      "query": ""
+    },
+    {
+      "method": "POST",
+      "path": "/task/proj-alpha",
+      "query": "",
+      "body": {
+        "title": "Tracked",
+        "description": "",
+        "priority": "medium",
+        "status": "to-do"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/external-link/task/task0002",
+      "query": "",
+      "body": {
+        "url": "https://app.clickup.com/t/86abc"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/project/proj-beta",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/task/tasks/proj-beta",
+      "query": ""
+    },
+    {
+      "method": "POST",
+      "path": "/task/proj-beta",
+      "query": "",
+      "body": {
+        "title": "Other project",
+        "description": "",
+        "priority": "medium",
+        "status": "to-do"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/project/proj-alpha",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/task/tasks/proj-alpha",
+      "query": ""
+    }
+  ],
+  "files": {
+    ".config/kaneo/config.json": "{\"required_links\":{\"proj-alpha\":\"https://app.clickup.com/t/\"}}"
+  }
+}

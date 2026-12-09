@@ -1434,6 +1434,31 @@ export const SCENARIOS: Scenario[] = [
     ],
   },
   { name: "task create bad priority", steps: [["task", "create", "x", "--priority", "huge", "--json"]] },
+  // --link is added as an external link after the create; a value that is no
+  // http(s) URL is refused before any request.
+  {
+    name: "task create with a link",
+    steps: [
+      ["task", "create", "Linked", "--link", "https://app.clickup.com/t/86abc", "--human"],
+      ["task", "external-links", "4", "--json"],
+      ["task", "create", "x", "--link", "app.clickup.com/t/86abc", "--json"],
+    ],
+  },
+  // A project required_links maps to a prefix refuses a create whose --link is
+  // missing or starts elsewhere, before anything is written, and takes one that
+  // matches. A project the map does not name is unaffected, and so is the slug
+  // or name a caller types, since the map is keyed by the resolved id.
+  {
+    name: "task create in a project that requires a link",
+    config: { required_links: { [P1]: "https://app.clickup.com/t/" } },
+    steps: [
+      ["task", "create", "No link", "--json"],
+      ["task", "create", "Elsewhere", "--link", "https://example.com/x", "--json"],
+      ["task", "create", "Tracked", "--link", "https://app.clickup.com/t/86abc", "--human"],
+      ["task", "create", "Other project", "-p", P2, "--human"],
+      ["task", "ls", "--human"],
+    ],
+  },
   // --title gives the title as task update takes it; given with words too, or
   // with neither, the create is refused before anything is asked.
   {

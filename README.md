@@ -369,15 +369,14 @@ Each sub-command writes the script for its shell and says where to put it. `--no
 
 ### MCP server
 
-`kaneo mcp serve` serves a fixed set of tools (workspaces, projects, tasks, comments, search, labels, relations) as a remote MCP server over Streamable HTTP at `/mcp`, for a client that should keep working without signing in again, such as a Claude custom connector. Kaneo is called with the configured API key; the client sends `Authorization: Bearer <token>`, where the token is `KANEO_MCP_TOKEN`:
+`kaneo mcp serve` serves a fixed set of tools (workspaces, members, projects, columns, tasks, comments, search, labels, relations) as a remote MCP server over Streamable HTTP at `/mcp`, for a client that should keep working without signing in again, such as a Claude custom connector. Kaneo is called with the configured API key; the client sends `Authorization: Bearer <token>`, where the token is `KANEO_MCP_TOKEN`:
 
 ```bash
-export KANEO_API_KEY=...                       # the user the tools write as
 export KANEO_MCP_TOKEN="$(openssl rand -hex 32)" # what the client sends
-kaneo mcp serve --host 0.0.0.0 --port 8080
+kaneo mcp serve --port 8080                       # http://127.0.0.1:8080/mcp
 ```
 
-It listens on 127.0.0.1 unless `--host` says otherwise. Put it behind TLS before exposing it. See `docs/design/mcp-server.md`.
+The API key is the one the rest of the CLI uses, and the tools write as its user, so give the server a user of its own. It listens on 127.0.0.1; put a reverse proxy with TLS in front of it, and pass `--host 0.0.0.0` only inside a container behind that proxy. The CLI's own write guards (`--allow-archived`, `required_links`) do not apply to the tools. See `docs/design/mcp-server.md`.
 
 ### Agent sessions
 

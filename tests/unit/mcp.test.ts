@@ -68,6 +68,23 @@ test("a request without the token, or with another one of the same length, reach
   expect(fake!.requests.length).toBe(0);
 });
 
+test("the idle timeout is lifted for a request with the token and kept for one without", async () => {
+  useFake();
+  const lifted: [Request, number][] = [];
+  const server = { timeout: (req: Request, seconds: number) => void lifted.push([req, seconds]) };
+  const ping = (authorization: string) =>
+    new Request("http://localhost/mcp", {
+      method: "POST",
+      headers: { authorization },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+    });
+  const refused = await handle(ping("Bearer wrong"), TOKEN, server);
+  expect([refused.status, lifted.length]).toEqual([401, 0]);
+  const req = ping(`Bearer ${TOKEN}`);
+  expect((await handle(req, TOKEN, server)).status).toBe(200);
+  expect(lifted).toEqual([[req, 0]]);
+});
+
 test("the bearer scheme is matched in any case", async () => {
   useFake();
   const res = await post({ jsonrpc: "2.0", id: 1, method: "ping" }, { authorization: `bearer ${TOKEN}` });
@@ -356,11 +373,11 @@ test("serve answers on the port it reports and stops on SIGTERM", async () => {
 });
 
 test("a tool call that takes longer than ten seconds is not timed out by the server", async () => {
-  // Bun's idleTimeout defaults to 10 s. On Bun 1.4.0 it timed out a 12 s
-  // handler only for a fetch from the same process; curl in another process got
-  // its 200, so the server sets no idleTimeout. This holds that across upgrades:
-  // a call waiting out an 11 s rate limit must still answer.
-  const f = useFake({ rateLimitSkip: 1, rateLimitTimes: 1, rateLimitWaitMs: 11_000 });
+  // Bun's idleTimeout defaults to 10 s and on Bun 1.4.0 cuts a request without a
+  // body at 12 s; a POST with one was not cut at 40 s. A tool call is such a POST,
+  // so this cannot fail on 1.4.0 without the server lifting the timeout. It holds
+  // the 14 s wait, past that 12 s, across upgrades.
+  const f = useFake({ rateLimitSkip: 1, rateLimitTimes: 1, rateLimitWaitMs: 14_000 });
   const { p, home } = await serve(
     { KANEO_API_URL: f.url, KANEO_API_KEY: "test-key", KANEO_MCP_TOKEN: TOKEN },
     "--port",

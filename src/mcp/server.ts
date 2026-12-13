@@ -262,7 +262,13 @@ const log = (line: string) => process.stderr.write(`kaneo mcp: ${line}\n`);
 const isRequestId = (value: unknown): value is RequestId =>
   typeof value === "string" || (typeof value === "number" && Number.isFinite(value));
 
-export const handle = async (req: Request, token: string): Promise<Response> => {
+// server is Bun's, passed by the serve command; tests that call handle directly
+// leave it out.
+export const handle = async (
+  req: Request,
+  token: string,
+  server?: { timeout(req: Request, seconds: number): void },
+): Promise<Response> => {
   if (new URL(req.url).pathname !== MCP_PATH) return new Response("not found", { status: 404 });
   // A connector calls from a server and sends no Origin. A request that carries
   // one came through a browser, which the transport says to refuse unless the
@@ -272,6 +278,11 @@ export const handle = async (req: Request, token: string): Promise<Response> => 
     log("refused a request without the token");
     return new Response("unauthorized", { status: 401, headers: { "WWW-Authenticate": "Bearer" } });
   }
+  // Bun cuts a request idle for 10 s (its default idleTimeout); on Bun 1.4.0 that
+  // hit requests without a body at 12 s, and a tool call can wait out a 60 s rate
+  // limit. Lifted only past the token check, so a stranger cannot hold a
+  // connection open; each request to Kaneo is still bounded by --timeout.
+  server?.timeout(req, 0);
   if (req.method !== "POST") return new Response("method not allowed", { status: 405, headers: { Allow: "POST" } });
   const header = req.headers.get("mcp-protocol-version");
   if (header !== null && !PROTOCOL_VERSIONS.includes(header)) {

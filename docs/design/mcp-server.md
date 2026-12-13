@@ -45,7 +45,7 @@ A fixed allowlist over the API functions the commands use:
 - passing the command line through (one `kaneo` tool taking argv): it would cover every command, but commands read local files and stdin, run configured hooks, and take `--api-url` / `--api-key`, so a remote caller could read the host's files or send the key elsewhere. Closing that would be a deny list over flags, which grows with every command
 - OAuth: it is what Kaneo's own endpoint has, and the expiry is the problem this exists to avoid
 - the MCP TypeScript SDK: the stateless JSON subset of the transport is a small handler, and the SDK would pull in an HTTP framework the single binary does not otherwise need
-- an `idleTimeout` on the server: Bun's default of 10 s did not cut a 12 s handler for a client in another process (Bun 1.4.0, curl GET and POST), only for a fetch from the same process. A test holds an 11 s call answering across upgrades
+- a fixed `idleTimeout` on the server (at most 255 s): a tool call has no upper bound (a 60 s rate-limit budget plus one `--timeout` per request to Kaneo, and a board reads every page), so any fixed value can be too short. The server keeps Bun's default of 10 s and lifts it with `server.timeout(req, 0)` once a request has the token, so a caller without it cannot hold a connection open. Measured on Bun 1.4.0: the default cuts a request without a body (curl GET, a POST without a body, a fetch from another process) at 12 s, and did not cut a POST with a body at 14, 25 or 40 s. A tool call is such a POST, so it was not cut, but that rests on behaviour Bun does not document. A test holds a 14 s call answering across upgrades, and a unit test holds the lift after the token check
 
 ## Not covered
 

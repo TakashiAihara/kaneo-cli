@@ -191,6 +191,10 @@ It covers failures that changed nothing: an unreachable server, a missing key, n
 
 `--strict` reports everything; `KANEO_DEBUG=1` prints the reason that was swallowed.
 
+### MCP server mode
+
+`kaneo mcp serve`: the CLI running as a remote MCP server (Streamable HTTP, `POST /mcp`) that exposes a fixed set of Kaneo tools. Not Kaneo's own MCP endpoint (`/api/mcp`, OAuth); this one authenticates its caller with the fixed bearer token `KANEO_MCP_TOKEN` and calls Kaneo with the configured API key. See `docs/design/mcp-server.md`.
+
 ## Distinctions worth keeping straight
 
 | Not the same                                      | Difference                                                                                                                                                                                                                                                     |

@@ -367,6 +367,17 @@ kaneo completion zsh > "${fpath[1]}/_kaneo"    # or bash, fish, powershell
 
 Each sub-command writes the script for its shell and says where to put it. `--no-descriptions` leaves the descriptions out, which is what a shell that shows only the candidates wants.
 
+### MCP server
+
+`kaneo mcp serve` serves a fixed set of tools (workspaces, members, projects, columns, tasks, comments, search, labels, relations) as a remote MCP server over Streamable HTTP at `/mcp`, for a client that should keep working without signing in again, such as a Claude custom connector. Kaneo is called with the configured API key; the client sends `Authorization: Bearer <token>`, where the token is `KANEO_MCP_TOKEN`:
+
+```bash
+export KANEO_MCP_TOKEN="$(openssl rand -hex 32)" # what the client sends
+kaneo mcp serve --port 8080                       # http://127.0.0.1:8080/mcp
+```
+
+The API key is the one the rest of the CLI uses, and the tools write as its user, so give the server a user of its own. It listens on 127.0.0.1; put a reverse proxy with TLS in front of it, and pass `--host 0.0.0.0` only inside a container behind that proxy. The CLI's own write guards (`--allow-archived`, `required_links`) do not apply to the tools. See `docs/design/mcp-server.md`.
+
 ### Agent sessions
 
 The link between a session and a task is written into a task comment:

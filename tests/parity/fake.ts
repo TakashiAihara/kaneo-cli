@@ -316,6 +316,9 @@ export type FakeOptions = {
   // caller to come back after rateLimitWaitMs.
   rateLimitTimes?: number;
   rateLimitWaitMs?: number;
+  // How many workspace listings are answered as usual before the 429s start,
+  // so a client that checks its key at start can be rate limited afterwards.
+  rateLimitSkip?: number;
   // The code the 429 carries, RATE_LIMITED unless a scenario wants another.
   rateLimitCode?: string;
   // Answers a matching PUT with the ordinary 200 while storing its title or
@@ -1642,6 +1645,7 @@ export function startFake(seed: Seed, opts: FakeOptions = {}) {
   const failingQuery = opts.failOnQuery ? new RegExp(opts.failOnQuery) : undefined;
   let skipped = 0;
   let limited = 0;
+  let listingsSeen = 0;
   const misstoring = opts.misstoreOn ? new RegExp(opts.misstoreOn) : undefined;
 
   // The failure failOn describes, or undefined for a request it does not name.
@@ -1888,7 +1892,12 @@ export function startFake(seed: Seed, opts: FakeOptions = {}) {
         role: "user",
       });
     }
-    if (req.method === "GET" && path === "/auth/organization/list" && limited < (opts.rateLimitTimes ?? 0)) {
+    if (
+      req.method === "GET" &&
+      path === "/auth/organization/list" &&
+      listingsSeen++ >= (opts.rateLimitSkip ?? 0) &&
+      limited < (opts.rateLimitTimes ?? 0)
+    ) {
       limited++;
       return Response.json(
         {

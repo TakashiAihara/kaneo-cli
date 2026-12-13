@@ -41,6 +41,7 @@ import { assetCommand } from "./asset";
 import { avatarCommand } from "./avatar";
 import { instanceCommand } from "./instance";
 import { publicCommand } from "./public";
+import { mcpCommand } from "./mcp";
 import { completeCommand, completionCommand } from "./completion";
 import { version } from "../version";
 
@@ -138,6 +139,7 @@ export const rootCommand = (): { root: Command<App> } => {
     publicCommand,
     assetCommand,
     avatarCommand,
+    mcpCommand,
     apiCheckCommand,
     upgradeCommand,
     completionCommand,

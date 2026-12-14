@@ -1,0 +1,110 @@
+{
+  "steps": [
+    {
+      "args": [
+        "search",
+        "Beta",
+        "first",
+        "--human"
+      ],
+      "exit": 0,
+      "stdout": "task  BET#1  Beta first  (to-do)\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "search",
+        "first",
+        "Beta",
+        "--human"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": "kaneo: no match for the text as one phrase; the words are not searched separately\n"
+    },
+    {
+      "args": [
+        "search",
+        "first",
+        "Beta",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\n  \"query\": \"first Beta\",\n  \"totalCount\": 0,\n  \"results\": []\n}\n",
+      "stderr": "kaneo: no match for the text as one phrase; the words are not searched separately\n"
+    },
+    {
+      "args": [
+        "search",
+        "nothing-here",
+        "--human"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "path": "/auth/organization/list",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/search",
+      "query": "?q=Beta+first&workspaceId=ws-main"
+    },
+    {
+      "method": "GET",
+      "path": "/project",
+      "query": "?includeArchived=true&workspaceId=ws-main"
+    },
+    {
+      "method": "GET",
+      "path": "/auth/organization/list",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/search",
+      "query": "?q=first+Beta&workspaceId=ws-main"
+    },
+    {
+      "method": "GET",
+      "path": "/project",
+      "query": "?includeArchived=true&workspaceId=ws-main"
+    },
+    {
+      "method": "GET",
+      "path": "/auth/organization/list",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/search",
+      "query": "?q=first+Beta&workspaceId=ws-main"
+    },
+    {
+      "method": "GET",
+      "path": "/project",
+      "query": "?includeArchived=true&workspaceId=ws-main"
+    },
+    {
+      "method": "GET",
+      "path": "/auth/organization/list",
+      "query": ""
+    },
+    {
+      "method": "GET",
+      "path": "/search",
+      "query": "?q=nothing-here&workspaceId=ws-main"
+    },
+    {
+      "method": "GET",
+      "path": "/project",
+      "query": "?includeArchived=true&workspaceId=ws-main"
+    }
+  ],
+  "files": {}
+}

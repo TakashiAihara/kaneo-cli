@@ -8,6 +8,7 @@ import {
   type SearchQuery,
   type SearchResult,
 } from "../api/kaneo";
+import { writeSync } from "node:fs";
 import { minimumArgs, type FlagValues } from "./args";
 import { guardProject, resolveWorkspaceIn, slugOr, withProject } from "./lookup";
 
@@ -24,6 +25,9 @@ export const searchCommand = {
   short: "Search a workspace's tasks, projects, comments and activities, or every workspace's",
   long:
     "Search a workspace's tasks, projects, comments and activities.\n\n" +
+    "Several words are matched as one phrase, spaces included: the server looks\n" +
+    "for the whole text as a substring, not for each word. To combine words,\n" +
+    "search them one at a time.\n\n" +
     "The whole workspace is searched even when the settings resolve a project,\n" +
     "because a repository's project is where a search starts from, not where it\n" +
     "has to stay. --in-project, or a --project given on the command line, narrows\n" +
@@ -33,7 +37,7 @@ export const searchCommand = {
     "workspace the key can reach. Activities include comments.\n\n" +
     "--all-workspaces searches every workspace the key can reach and ranks the\n" +
     "matches as one list, cut to --limit as a single search would be.",
-  // Several words are one query, as a search box takes them.
+  // Several words are one query, matched as one phrase as the server does.
   args: minimumArgs(1),
   flags: [
     {
@@ -126,6 +130,11 @@ export const searchCommand = {
         more ||= merged.length > wanted;
       }
     }
+
+    // A phrase that finds nothing reads as "nothing about these words" unless
+    // told otherwise, so the hint goes to stderr in every output mode.
+    if (found.totalCount === 0 && /\s/.test(query))
+      writeSync(2, "kaneo: no match for the text as one phrase; the words are not searched separately\n");
 
     const refs = found.results.map(ref);
     const typeWidth = found.results.reduce((at, r) => Math.max(at, r.type.length), 0);

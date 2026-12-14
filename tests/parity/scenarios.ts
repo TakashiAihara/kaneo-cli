@@ -1105,6 +1105,10 @@ export const SCENARIOS: Scenario[] = [
       ["search", "first", "Beta", "--human"],
       ["search", "first", "Beta", "--json"],
       ["search", "nothing-here", "--human"],
+      // One quoted argument is the same phrase; padding around one word is not.
+      ["search", "first Beta", "--human"],
+      ["search", " nothing-here ", "--human"],
+      ["search", "first", "Beta", "-A", "--jq", ".totalCount"],
     ],
   },
   {

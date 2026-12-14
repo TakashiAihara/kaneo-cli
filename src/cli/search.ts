@@ -1,3 +1,4 @@
+import { writeSync } from "node:fs";
 import { apiKey, project, workspace, type App } from "./app";
 import {
   getProject,
@@ -8,7 +9,6 @@ import {
   type SearchQuery,
   type SearchResult,
 } from "../api/kaneo";
-import { writeSync } from "node:fs";
 import { minimumArgs, type FlagValues } from "./args";
 import { guardProject, resolveWorkspaceIn, slugOr, withProject } from "./lookup";
 
@@ -37,7 +37,8 @@ export const searchCommand = {
     "workspace the key can reach. Activities include comments.\n\n" +
     "--all-workspaces searches every workspace the key can reach and ranks the\n" +
     "matches as one list, cut to --limit as a single search would be.",
-  // Several words are one query, matched as one phrase as the server does.
+  // Several words are one query: the server matches the whole text as one
+  // substring (global-search.ts in Kaneo), so it is one phrase here too.
   args: minimumArgs(1),
   flags: [
     {
@@ -133,7 +134,7 @@ export const searchCommand = {
 
     // A phrase that finds nothing reads as "nothing about these words" unless
     // told otherwise, so the hint goes to stderr in every output mode.
-    if (found.totalCount === 0 && /\s/.test(query))
+    if (found.results.length === 0 && /\s/.test(query))
       writeSync(2, "kaneo: no match for the text as one phrase; the words are not searched separately\n");
 
     const refs = found.results.map(ref);

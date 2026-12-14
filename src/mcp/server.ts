@@ -173,7 +173,7 @@ const TOOLS: Record<string, Tool> = {
     (a) => addComment(a.taskId, a.content),
   ),
   search: tool(
-    "Search tasks, comments and activities in a workspace, optionally within one project.",
+    "Search tasks, comments and activities in a workspace, optionally within one project. The query is matched as one substring, spaces included, not word by word; to combine words, search them one at a time.",
     READ,
     z.strictObject({ workspaceId: id, query: z.string().trim().min(1), projectId: id.optional() }),
     async (a) =>

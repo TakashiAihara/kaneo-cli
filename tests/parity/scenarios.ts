@@ -1097,6 +1097,21 @@ export const SCENARIOS: Scenario[] = [
     ],
   },
   {
+    // The server matches the whole text as one substring, so the words of a
+    // title in another order find nothing, and the CLI says why on stderr.
+    name: "search matches several words as one phrase",
+    steps: [
+      ["search", "Beta", "first", "--human"],
+      ["search", "first", "Beta", "--human"],
+      ["search", "first", "Beta", "--json"],
+      ["search", "nothing-here", "--human"],
+      // One quoted argument is the same phrase; padding around one word is not.
+      ["search", "first Beta", "--human"],
+      ["search", " nothing-here ", "--human"],
+      ["search", "first", "Beta", "-A", "--jq", ".totalCount"],
+    ],
+  },
+  {
     name: "search at the server's limit",
     seed: { tasks: Array.from({ length: 50 }, (_, i) => ({ id: `task-m${i}`, projectId: P1, title: `match ${i}` })) },
     steps: [

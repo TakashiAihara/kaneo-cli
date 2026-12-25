@@ -63,7 +63,8 @@ EOF
 read -r -d '' inner <<'EOF' || true
 # Handed back on every way out, so the caller, running as another user, can
 # read and remove what root wrote. The exit status stays the script's own.
-trap 'chown -R "$4:$5" /devin-home; [ "$6" = ro ] || chown -R "$4:$5" /repo' EXIT
+# node_modules is mounted read-only and stays the caller's.
+trap 'chown -R "$4:$5" /devin-home; [ "$6" = ro ] || find /repo -path /repo/node_modules -prune -o -exec chown -h "$4:$5" {} +' EXIT
 npm install -g "devin@$2" > /devin-home/out/npm.log 2>&1 || { cat /devin-home/out/npm.log; echo "::error::could not install devin@$2"; exit 1; }
 for attempt in 1 2 3; do
   rc=0

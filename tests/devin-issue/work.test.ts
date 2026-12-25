@@ -34,6 +34,7 @@ const run = async (count: number, script: Script) => {
   const outcomes: Outcome[] = [];
   const next = <T>(list: T[] | undefined, fallback: T): T => (list && list.length > 0 ? list.shift()! : fallback);
   const deps: Deps = {
+    openFiles: ["src/cli/taken.ts", "src/api/gen/x.ts", "tests/taken.test.ts"],
     fresh: async () => void log.push("fresh"),
     devin: async (mode, prompt) => {
       log.push(mode);
@@ -66,6 +67,9 @@ test("an accepted change ends the run with its title and the minor findings", as
   expect(r.outcomes[0]!.text).toContain("did it");
   expect(r.outcomes[0]!.text).toContain("nit");
   expect(r.prompts.implement[0]).toContain("body 1");
+  expect(r.prompts.implement[0]).toContain("src/cli/taken.ts");
+  expect(r.prompts.implement[0]).not.toContain("tests/taken.test.ts");
+  expect(r.prompts.implement[0]).not.toContain("src/api/gen/x.ts");
   expect(r.prompts.review[0]).toContain("THE-DIFF");
   expect(r.prompts.review[0]).toContain("body 1");
 });
@@ -103,6 +107,11 @@ test("a reply that is not the asked JSON counts as a turn", async () => {
   const r = await run(1, { implement: ["I am done", done] });
   expect(r.log).toEqual(["fresh", "implement", "implement", "check", "review"]);
   expect(r.outcomes[0]!.status).toBe("implemented");
+});
+
+test("three replies that are not the asked JSON give the issue up", async () => {
+  const r = await run(1, { implement: ["a", "b", "c", done] });
+  expect(r.outcomes.map((o) => o.status)).toEqual(["failed"]);
 });
 
 test("three turns without passing checks give the issue up, and no other is started", async () => {

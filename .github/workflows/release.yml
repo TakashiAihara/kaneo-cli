@@ -1,7 +1,9 @@
 name: release
 
 on:
-  # Every push to main that passes CI is released. install.sh fetches the latest
+  # Every push to main that passes CI is released, and so is a ci run started by
+  # hand on main, which is how devin-issue has its merge checked: a push made
+  # with GITHUB_TOKEN starts no run. install.sh fetches the latest
   # release, so this is what makes it hand out what is on main rather than
   # whatever was last tagged.
   workflow_run:
@@ -39,18 +41,18 @@ permissions:
 # after a newer one can still replace that newer pending run, so a superseded
 # run releases main's tip itself when its ci passed (#57).
 concurrency:
-  group: release-${{ github.event_name == 'workflow_run' && (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository && 'auto' || github.run_id) || github.event.inputs.tag || github.ref_name }}
+  group: release-${{ github.event_name == 'workflow_run' && (github.event.workflow_run.conclusion == 'success' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') && github.event.workflow_run.head_repository.full_name == github.repository && 'auto' || github.run_id) || github.event.inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
   tag:
     # workflow_run fires for every ci run whose branch is called main, and that
     # includes a pull request from a fork's main. Only a push to this
-    # repository's main is a release.
+    # repository's main, or a run started by hand on it, is a release.
     if: >-
       github.event_name != 'workflow_run' ||
       (github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.event == 'push' &&
+      (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') &&
       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     permissions:
@@ -77,7 +79,7 @@ jobs:
           bun-version: "1.4.0"
 
       # workflow_run is gated on ci by its trigger; a tag is not. Only a commit
-      # that passed ci as a push to main is released. This catches a tag put on
+      # that passed ci on main is released. This catches a tag put on
       # an untested commit by mistake; it does not stop someone who can push
       # tags, since a tag push runs the release.yml of the tagged commit.
       - name: ci passed for this commit
@@ -87,9 +89,10 @@ jobs:
         run: |
           set -eu
           sha="$(git rev-parse HEAD)"
-          passed="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$sha&event=push&branch=main&status=success" --jq '.total_count')"
+          # branch=main alone also matches a pull request from a fork's main.
+          passed="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$sha&branch=main&status=success&per_page=100" --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")] | length')"
           if ! printf '%s\n' "$passed" | grep -Eq '^[1-9][0-9]*$'; then
-            echo "::error::$sha has no successful ci run on a push to main (got: $passed); once ci passes, run this workflow by hand with the tag"
+            echo "::error::$sha has no successful ci run on main (got: $passed); once ci passes, run this workflow by hand with the tag"
             exit 1
           fi
 
@@ -129,7 +132,7 @@ jobs:
             # from here instead of skipping; when it has not, its own run
             # releases it once ci completes. gh api failing fails the step
             # rather than skipping quietly.
-            passed="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$main&event=push&branch=main&status=success" --jq '.total_count')"
+            passed="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$main&branch=main&status=success&per_page=100" --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")] | length')"
             if ! printf '%s\n' "$passed" | grep -Eq '^[1-9][0-9]*$'; then
               echo "main has moved past this commit to $main, which has no successful ci run yet; not releasing"
               exit 0

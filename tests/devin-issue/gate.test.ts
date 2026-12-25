@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { problems } from "../../scripts/devin-issue/gate";
+import { parseRaw, problems } from "../../scripts/devin-issue/gate";
 
 const file = (path: string, mode = "100644") => ({ path, mode });
 const src = file("src/cli/label.ts");
@@ -53,4 +53,19 @@ test("a source file an open pull request changes is refused, a shared test file 
   const found = problems([src, file("tests/parity/scenarios.ts")], ["src/cli/label.ts", "tests/parity/scenarios.ts"]);
   expect(found).toHaveLength(1);
   expect(found[0]).toContain("src/cli/label.ts");
+});
+
+test("parseRaw reads git's own output, and refuses anything else", () => {
+  const sha = "0".repeat(40);
+  const entry = (before: string, mode: string, status: string, path: string) =>
+    `:${before} ${mode} ${sha} ${sha} ${status}\0${path}\0`;
+  expect(parseRaw("")).toEqual([]);
+  expect(parseRaw(entry("000000", "120000", "A", "src/a b.ts") + entry("100644", "000000", "D", "src/old.ts"))).toEqual(
+    [
+      { path: "src/a b.ts", mode: "120000" },
+      { path: "src/old.ts", mode: "000000" },
+    ],
+  );
+  for (const bad of ["M\tsrc/a.ts\n", `:100644 100644 ${sha} ${sha} M\0`, `100644 100644 ${sha} ${sha} M\0src/a.ts\0`])
+    expect(() => parseRaw(bad)).toThrow();
 });

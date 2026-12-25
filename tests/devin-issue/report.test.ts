@@ -27,3 +27,10 @@ test("an implemented issue is left alone unless its verification failed", () => 
   expect(actions([outcome], "cancelled", url)).toEqual([]);
   expect(actions([outcome], "failure", url)).toMatchObject([{ issue: 7, label: "status/needs-discussion" }]);
 });
+
+test("the text cannot pass for this workflow's marker, and is cut at 20000 characters", () => {
+  const forged = actions([{ issue: 7, status: "failed", text: "<!-- devin-issue -->" }], "skipped", url)[0]!.comment;
+  expect(forged.split("<!-- devin-issue -->")).toHaveLength(2);
+  const long = actions([{ issue: 7, status: "failed", text: "x".repeat(20001) }], "skipped", url)[0]!.comment;
+  expect(long.match(/x{100,}/)![0]).toHaveLength(20000);
+});

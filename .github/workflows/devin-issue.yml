@@ -1,0 +1,426 @@
+name: devin-issue
+
+# One open issue a night, from implementation to main, with nobody in between.
+# docs/design/devin-issue.md says why it is one run and which job holds what.
+on:
+  schedule:
+    # 04:37 in Japan, and clear of devin-review's Monday run: both draw on one
+    # Devin account.
+    - cron: "37 19 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Two runs would pick the same issue.
+concurrency:
+  group: devin-issue
+  cancel-in-progress: false
+
+jobs:
+  pick:
+    if: github.event_name == 'schedule' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      actions: read
+    outputs:
+      found: ${{ steps.pick.outputs.found }}
+    steps:
+      # A red main fails the run rather than skipping it, so that a main left
+      # red counts towards the stop below and shows in the monitor.
+      - name: ci passed for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          passed="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&branch=main&status=success&per_page=100" \
+            --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")] | length')"
+          if ! printf '%s\n' "$passed" | grep -Eq '^[1-9][0-9]*$'; then
+            echo "::error::main ($GITHUB_SHA) has no successful ci run; not starting"
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.0"
+          no-cache: true
+
+      - run: bun install --frozen-lockfile
+
+      - name: list the candidates
+        id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          bun scripts/devin-issue/pick.ts "$RUNNER_TEMP/pick.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          count="$(jq '.candidates | length' "$RUNNER_TEMP/pick.json")"
+          if [ "$count" -gt 0 ]; then echo "found=true" >> "$GITHUB_OUTPUT"; fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: devin-issue-pick
+          path: ${{ runner.temp }}/pick.json
+          if-no-files-found: error
+          retention-days: 14
+
+  work:
+    needs: pick
+    if: needs.pick.outputs.found == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    permissions:
+      contents: read
+    outputs:
+      accepted: ${{ steps.collect.outputs.accepted }}
+      # What was checked is what gets merged, whatever happens to the artifact.
+      patch-sha256: ${{ steps.collect.outputs.patch-sha256 }}
+      outcomes-sha256: ${{ steps.collect.outputs.outcomes-sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.0"
+          no-cache: true
+
+      - run: bun install --frozen-lockfile
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: devin-issue-pick
+          path: ${{ runner.temp }}
+
+      # Without .git: git runs in this job against Devin's copy, and a .git
+      # Devin can write to could name a program for it to start.
+      - name: export the repository
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/devin-issue/base"
+          git ls-files -z | tar --null -T - -cf - | tar -x -C "$RUNNER_TEMP/devin-issue/base"
+          cp -a node_modules "$RUNNER_TEMP/devin-issue/base/node_modules"
+
+      - name: implement and review
+        id: work
+        # A step that runs out of time fails; a job that does is cancelled, and
+        # the steps after it, which save the logs, are lost. work.ts says what
+        # the number is made of.
+        timeout-minutes: 345
+        env:
+          DEVIN_API_KEY: ${{ secrets.DEVIN_API_KEY }}
+          DEVIN_VERSION: "3000.17.27"
+          MODEL: swe-2-flash-max
+        run: LOGS="$RUNNER_TEMP/devin-issue/logs" bun scripts/devin-issue/work.ts "$RUNNER_TEMP/pick.json" "$RUNNER_TEMP/devin-issue"
+
+      # Artifacts of a public repository can be read by anyone signed in, and
+      # the outcome becomes a comment. Devin can read its own key, so nothing
+      # leaves this job before it was searched for it.
+      - name: search what leaves this job for the key
+        id: collect
+        if: always() && steps.work.conclusion != 'skipped'
+        env:
+          DEVIN_API_KEY: ${{ secrets.DEVIN_API_KEY }}
+        run: |
+          set -eu
+          cd "$RUNNER_TEMP/devin-issue"
+          key="$(printf '%s' "$DEVIN_API_KEY" | tr -d ' \t\r\n')"
+          [ -n "$key" ] || { echo "::error::DEVIN_API_KEY is empty"; exit 1; }
+          mkdir -p out logs
+          if [ -e outcomes.json ]; then cp outcomes.json out/; fi
+          if [ -e change.patch ]; then cp change.patch out/; fi
+          # 1 is "no match". Anything else is a match or a search that did not
+          # run. The key goes through a file so it stays out of grep's argv.
+          rc=0; grep -rqaF -f <(printf '%s\n' "$key") out logs || rc=$?
+          if [ "$rc" != 1 ]; then
+            rm -rf out logs
+            echo "::error::the change, the outcome or the logs hold the Devin key, or could not be searched (grep exit $rc); nothing was uploaded"
+            exit 1
+          fi
+          if [ -e out/outcomes.json ]; then
+            echo "outcomes-sha256=$(sha256sum out/outcomes.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          fi
+          if [ -e out/change.patch ]; then
+            echo "accepted=true" >> "$GITHUB_OUTPUT"
+            echo "patch-sha256=$(sha256sum out/change.patch | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && steps.collect.outcome == 'success'
+        with:
+          name: devin-issue-change
+          path: ${{ runner.temp }}/devin-issue/out
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && steps.collect.outcome == 'success'
+        with:
+          name: devin-issue-logs
+          path: ${{ runner.temp }}/devin-issue/logs
+          if-no-files-found: ignore
+          retention-days: 14
+
+  ci:
+    needs: work
+    if: needs.work.outputs.accepted == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+    with:
+      patch-artifact: devin-issue-change
+      patch-sha256: ${{ needs.work.outputs.patch-sha256 }}
+
+  # The paths and the old tests again, on the patch itself: in the work job the
+  # copy was still being written to by code from the change.
+  guard:
+    needs: work
+    if: needs.work.outputs.accepted == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.0"
+          no-cache: true
+
+      - run: bun install --frozen-lockfile
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: devin-issue-change
+          path: ${{ runner.temp }}/change
+
+      - name: the change stays inside its paths, and main's tests hold
+        env:
+          PATCH_SHA256: ${{ needs.work.outputs.patch-sha256 }}
+        run: |
+          set -eu
+          patch="$RUNNER_TEMP/change/change.patch"
+          echo "$PATCH_SHA256  $patch" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/base" "$RUNNER_TEMP/work" "$RUNNER_TEMP/empty"
+          git ls-files -z | tar --null -T - -cf - | tar -x -C "$RUNNER_TEMP/base"
+          cp -a node_modules "$RUNNER_TEMP/base/node_modules"
+          cp -a "$RUNNER_TEMP/base/." "$RUNNER_TEMP/work/"
+          # Into the index only, and judged from an empty directory: bun reads a
+          # bunfig.toml where it starts, and one from the patch could answer in
+          # gate.ts's place.
+          git apply --cached "$patch"
+          git diff --cached --raw --numstat -z --no-renames --no-color --abbrev=40 HEAD > "$RUNNER_TEMP/diff"
+          cp scripts/devin-issue/gate.ts "$RUNNER_TEMP/empty/"
+          (cd "$RUNNER_TEMP/empty" && bun "$PWD/gate.ts" "$RUNNER_TEMP/diff")
+          (cd "$RUNNER_TEMP/work" && git apply "$patch")
+          scripts/devin-issue/check.sh "$RUNNER_TEMP/base" "$RUNNER_TEMP/work" "$RUNNER_TEMP/check.log"
+
+  merge:
+    needs: [work, ci, guard]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Runs nothing from the change: it commits the patch the two jobs above
+    # passed.
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    outputs:
+      sha: ${{ steps.merge.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: devin-issue-change
+          path: ${{ runner.temp }}/change
+
+      - name: open the pull request and merge it
+        id: merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PATCH_SHA256: ${{ needs.work.outputs.patch-sha256 }}
+          OUTCOMES_SHA256: ${{ needs.work.outputs.outcomes-sha256 }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -eu
+          cd "$GITHUB_WORKSPACE"
+          patch="$RUNNER_TEMP/change/change.patch"
+          echo "$PATCH_SHA256  $patch" | sha256sum -c -
+          echo "$OUTCOMES_SHA256  $RUNNER_TEMP/change/outcomes.json" | sha256sum -c -
+          outcome="$(jq -ce 'map(select(.status == "implemented")) | if length == 1 then .[0] else error("not one accepted issue") end' "$RUNNER_TEMP/change/outcomes.json")"
+          issue="$(jq -er '.issue' <<< "$outcome")"
+          title="$(jq -er '.title' <<< "$outcome")"
+          body="$RUNNER_TEMP/body.md"
+          # The summary is what the model wrote: it must not notify anyone, nor
+          # close an issue by saying "fixes #12".
+          { printf 'Closes #%s\n\n' "$issue"
+            jq -r '.text' <<< "$outcome" | sed 's/@/\&#64;/g; s/#\([0-9]\)/\&#35;\1/g'
+            printf '\nImplemented and reviewed by Devin without a person looking at it; checked and merged by %s\n' "$RUN_URL"
+          } > "$body"
+
+          branch="devin/issue-$issue-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          git switch -c "$branch"
+          git apply --index "$patch"
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "$title"
+          head="$(git rev-parse HEAD)"
+
+          # The checks ran on this commit's parent. On a main that moved on they
+          # say nothing, and the issue is still open for the next run.
+          main="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
+          if [ "$main" != "$GITHUB_SHA" ]; then
+            echo "::error::main moved from $GITHUB_SHA to $main during the run; not merging"
+            exit 1
+          fi
+
+          # An open pull request would keep the issue out of every later run;
+          # deleting its branch closes it.
+          trap '[ "$?" = 0 ] || gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$branch" || true' EXIT
+          gh auth setup-git
+          git push -q origin "$branch"
+          url="$(gh pr create --base main --head "$branch" --title "$title" --body-file "$body")"
+          echo "$url" | tee -a "$GITHUB_STEP_SUMMARY"
+
+          # GitHub works out whether a new pull request can be merged after it
+          # was created, and refuses a merge until then.
+          merged=""
+          for _ in 1 2 3 4 5 6; do
+            if gh pr merge "$url" --squash --match-head-commit "$head" --subject "$title (#${url##*/})" --body "Closes #$issue"; then merged=1; break; fi
+            sleep 10
+          done
+          [ -n "$merged" ] || { echo "::error::could not merge $url"; exit 1; }
+          state="$(gh pr view "$url" --json state,mergeCommit --jq '"\(.state) \(.mergeCommit.oid)"')"
+          [ "${state%% *}" = MERGED ] || { echo "::error::$url is $state after the merge"; exit 1; }
+          echo "sha=${state#* }" >> "$GITHUB_OUTPUT"
+          gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$branch" > /dev/null 2>&1 || true
+
+  # A push made with GITHUB_TOKEN starts no workflow, and the end of a ci run it
+  # started by hand starts none either, so both are started here and waited for:
+  # a merge that is never released would otherwise look like a good night.
+  release:
+    needs: merge
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: check and release main
+        timeout-minutes: 80
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ needs.merge.outputs.sha }}
+        run: |
+          set -eu
+          main="$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq '.object.sha')"
+          if [ "$main" != "$SHA" ]; then
+            echo "main moved on to $main; the push that did it has its own ci and release"
+            exit 0
+          fi
+          # Starts a workflow on main and waits for that run to succeed.
+          start() {
+            local since id result
+            since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            gh workflow run "$1" --ref main
+            id=""
+            for _ in $(seq 20); do
+              sleep 6
+              id="$(gh api "repos/$GH_REPO/actions/workflows/$1/runs?event=workflow_dispatch&branch=main&created=%3E%3D$since&per_page=1" --jq '.workflow_runs[0].id // empty')"
+              [ -z "$id" ] || break
+            done
+            [ -n "$id" ] || { echo "::error::$1 was started but no run of it showed up"; return 1; }
+            echo "$1: $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$id"
+            while :; do
+              result="$(gh api "repos/$GH_REPO/actions/runs/$id" --jq '"\(.status) \(.conclusion)"')"
+              case "$result" in
+                "completed success") return 0 ;;
+                completed*) echo "::error::$1 ended as $result"; return 1 ;;
+              esac
+              sleep 30
+            done
+          }
+          start ci.yml
+          start release.yml
+          # The run is green too when it finds nothing to do.
+          tag="$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)"
+          released="$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)"
+          echo "latest release: $tag ($released)" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$released" = "$SHA" ] || [ "$(gh api "repos/$GH_REPO/compare/$SHA...$released" --jq .status)" = ahead ] \
+            || { echo "::error::the latest release does not hold $SHA"; exit 1; }
+
+  report:
+    needs: [work, ci, guard]
+    if: always() && needs.work.outputs.outcomes-sha256 != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.0"
+          no-cache: true
+
+      - run: bun install --frozen-lockfile
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: devin-issue-change
+          path: ${{ runner.temp }}/change
+
+      - name: comment on the issues that need a person
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OUTCOMES_SHA256: ${{ needs.work.outputs.outcomes-sha256 }}
+          # Anything but two successes: a job that ran out of time is cancelled.
+          VERIFY: ${{ (needs.ci.result == 'success' && needs.guard.result == 'success') && 'success' || 'failure' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -eu
+          echo "$OUTCOMES_SHA256  $RUNNER_TEMP/change/outcomes.json" | sha256sum -c -
+          bun scripts/devin-issue/report.ts "$RUNNER_TEMP/change/outcomes.json"
+          # An issue that was given up makes the run a failed one, which is what
+          # the stop below counts.
+          jq -e 'all(.status != "failed")' "$RUNNER_TEMP/change/outcomes.json" > /dev/null || { echo "::error::an issue was given up"; exit 1; }
+
+  stop:
+    needs: [pick, work, ci, guard, merge, release, report]
+    # failure() leaves out a job that ran out of time: that one is cancelled.
+    if: always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: turn the schedule off after three failed runs in a row
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          # This run is still going, so the completed ones are those before it.
+          before="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/devin-issue.yml/runs?branch=main&status=completed&per_page=2" --jq '[.workflow_runs[] | select(.conclusion != "success")] | length')"
+          echo "$before of the two runs before this failed one did not succeed"
+          if [ "$before" = 2 ]; then
+            gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/devin-issue.yml/disable"
+            echo "::error::three failed runs in a row; devin-issue is disabled. Fix the cause, enable it, and start one run by hand"
+          fi

@@ -15,8 +15,8 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "tag to release (for example v0.3.0)"
-        required: true
+        description: "tag to release (for example v0.3.0); empty releases main as the next candidate"
+        required: false
 
 # Actions are pinned to a commit SHA rather than a tag. A tag can be moved,
 # and this workflow can publish releases.
@@ -39,14 +39,15 @@ permissions:
 # after a newer one can still replace that newer pending run, so a superseded
 # run releases main's tip itself when its ci passed (#57).
 concurrency:
-  group: release-${{ github.event_name == 'workflow_run' && (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository && 'auto' || github.run_id) || github.event.inputs.tag || github.ref_name }}
+  group: release-${{ github.event_name == 'workflow_run' && (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository && 'auto' || github.run_id) || github.event.inputs.tag || github.event_name == 'workflow_dispatch' && 'auto' || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
   tag:
     # workflow_run fires for every ci run whose branch is called main, and that
     # includes a pull request from a fork's main. Only a push to this
-    # repository's main is a release.
+    # repository's main is a release. devin-issue, whose pushes start nothing,
+    # starts this workflow itself, without a tag.
     if: >-
       github.event_name != 'workflow_run' ||
       (github.event.workflow_run.conclusion == 'success' &&
@@ -75,9 +76,10 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: "1.4.0"
+          no-cache: true
 
       # workflow_run is gated on ci by its trigger; a tag is not. Only a commit
-      # that passed ci as a push to main is released. This catches a tag put on
+      # that passed ci on main is released. This catches a tag put on
       # an untested commit by mistake; it does not stop someone who can push
       # tags, since a tag push runs the release.yml of the tagged commit.
       - name: ci passed for this commit
@@ -87,21 +89,21 @@ jobs:
         run: |
           set -eu
           sha="$(git rev-parse HEAD)"
-          passed="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$sha&event=push&branch=main&status=success" --jq '.total_count')"
+          # branch=main alone also matches a pull request from a fork's main.
+          passed="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$sha&branch=main&status=success&per_page=100" --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")] | length')"
           if ! printf '%s\n' "$passed" | grep -Eq '^[1-9][0-9]*$'; then
-            echo "::error::$sha has no successful ci run on a push to main (got: $passed); once ci passes, run this workflow by hand with the tag"
+            echo "::error::$sha has no successful ci run on main (got: $passed); once ci passes, run this workflow by hand with the tag"
             exit 1
           fi
 
       - name: decide the tag
         id: decide
         env:
-          EVENT: ${{ github.event_name }}
-          GIVEN: ${{ github.event.inputs.tag || github.ref_name }}
+          GIVEN: ${{ github.event.inputs.tag || github.event_name == 'push' && github.ref_name || '' }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          if [ "$EVENT" != workflow_run ]; then
+          if [ -n "$GIVEN" ]; then
             # A dispatch input is free text. Anything but a version would be
             # released under that name, with --latest.
             if ! printf '%s\n' "$GIVEN" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$'; then
@@ -129,7 +131,7 @@ jobs:
             # from here instead of skipping; when it has not, its own run
             # releases it once ci completes. gh api failing fails the step
             # rather than skipping quietly.
-            passed="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$main&event=push&branch=main&status=success" --jq '.total_count')"
+            passed="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$main&branch=main&status=success&per_page=100" --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")] | length')"
             if ! printf '%s\n' "$passed" | grep -Eq '^[1-9][0-9]*$'; then
               echo "main has moved past this commit to $main, which has no successful ci run yet; not releasing"
               exit 0
@@ -153,13 +155,55 @@ jobs:
           done
           if [ -z "$tag" ]; then
             tag="$(bun scripts/next-tag.ts)"
+          elif [ "$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null)" = false ]; then
+            # A second ci run on a released commit, such as one started by hand.
+            # Archives differ between builds, so publishing again would replace
+            # files whose checksums people may already hold. A release that
+            # cannot be read is taken for a missing one, which publishes.
+            echo "$tag is released already; nothing to do. To replace its files, run this workflow by hand with the tag"
+            exit 0
           fi
           sha="$(git rev-parse HEAD)"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
-  publish:
+  # Apart from publish: bundling runs code from src/ (a Bun macro) and from the
+  # installed packages, which has no business next to a token that can publish.
+  build:
     needs: tag
+    if: needs.tag.outputs.tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.tag.outputs.sha }}
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.0"
+          no-cache: true
+
+      - run: bun install --frozen-lockfile
+
+      # The archive names and checksums.txt are the ones install.sh reads.
+      - name: build every target
+        env:
+          TAG: ${{ needs.tag.outputs.tag }}
+        run: bun scripts/build.ts "$TAG"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: [tag, build]
     if: needs.tag.outputs.tag != ''
     # Two runs publishing the same tag (a hand-pushed tag and an automatic run
     # for that commit) build separately, and archives are not byte-identical
@@ -191,6 +235,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: "1.4.0"
+          no-cache: true
 
       # An automatic release has no tag yet, so it is created on the built
       # commit through the API. A tag this token creates starts no workflow, so
@@ -217,13 +262,10 @@ jobs:
             git tag "$TAG" "$built"
           fi
 
-      - run: bun install --frozen-lockfile
-
-      # The archive names and checksums.txt are the ones install.sh reads.
-      - name: build every target
-        env:
-          TAG: ${{ needs.tag.outputs.tag }}
-        run: bun scripts/build.ts "$TAG"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
 
       # Before publishing: a failed attestation must stop the release rather
       # than leave it published without provenance. The predicate is written

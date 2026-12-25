@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { candidates, type ListedIssue } from "../../scripts/devin-issue/pick";
+import { candidates, type ListedComment, type ListedIssue, trustedComments } from "../../scripts/devin-issue/pick";
 
 const issue = (number: number, over: Partial<ListedIssue> = {}, ...labels: string[]): ListedIssue => ({
   number,
@@ -62,4 +62,51 @@ test("orders by priority, then newest first", () => {
       issue(6),
     ]),
   ).toEqual([2, 4, 5, 3, 1, 6]);
+});
+
+test("the highest of several priorities counts", () => {
+  expect(
+    numbers([
+      issue(1, {}, "effort/small", "priority/low", "priority/high"),
+      issue(2, {}, "effort/small", "priority/medium"),
+    ]),
+  ).toEqual([1, 2]);
+});
+
+test("a devin-review issue without a priority is ranked by the severity in its body", () => {
+  const body = (severity: string) => ({ body: `text\n\n- 場所: x\n- 重要度: ${severity}\n- モデル: m` });
+  expect(
+    numbers([
+      issue(1, body("high"), "devin-review"),
+      issue(2, body("low"), "devin-review"),
+      issue(3, {}, "effort/small", "priority/medium"),
+      issue(4, body("high"), "effort/small"),
+      issue(5, body("high"), "devin-review", "priority/low"),
+    ]),
+  ).toEqual([1, 3, 5, 2, 4]);
+});
+
+test("an issue of another repository does not take the one with its number", () => {
+  expect(numbers([issue(1), issue(2)], [{ title: "", body: "see kaneo-cli#1, a/b#1, and (#2)" }])).toEqual([1]);
+});
+
+test("only the owner's comments and this workflow's own are read", () => {
+  const comment = (body: string, login: string, type: string, author_association: string): ListedComment => ({
+    body,
+    author_association,
+    user: { login, type },
+  });
+  const marked = "a question\n<!-- devin-issue -->";
+  expect(
+    trustedComments([
+      comment("owner", "alice", "User", "OWNER"),
+      comment("stranger", "mallory", "User", "NONE"),
+      comment(`forged ${marked}`, "mallory", "User", "CONTRIBUTOR"),
+      comment(`user ${marked}`, "github-actions[bot]", "User", "NONE"),
+      comment(`bot ${marked}`, "other[bot]", "Bot", "NONE"),
+      comment("another workflow", "github-actions[bot]", "Bot", "NONE"),
+      comment(marked, "github-actions[bot]", "Bot", "NONE"),
+      { body: marked, author_association: "NONE", user: null },
+    ]),
+  ).toEqual(["owner", marked]);
 });

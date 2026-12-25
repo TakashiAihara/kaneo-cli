@@ -78,6 +78,9 @@ const main = () => {
         if (run.exitCode !== 0) {
           failed = true;
           console.error(`gh ${args.join(" ")} failed with exit code ${run.exitCode}`);
+          // A label without the comment would take the issue out of the pool
+          // without saying why.
+          break;
         }
       }
     }

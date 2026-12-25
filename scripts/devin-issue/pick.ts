@@ -39,8 +39,14 @@ const DROPPED_LABELS = [
 // Highest priority first; an issue with no priority label sorts last.
 const PRIORITY = ["priority/critical", "priority/high", "priority/medium", "priority/low"];
 
+// devin-review labels no priority; its own workflow writes the severity as a
+// line of the body.
+const SEVERITY = /^- 重要度: (high|medium|low)$/m;
+
 const priorityRank = (issue: ListedIssue): number => {
   const names = issue.labels.map((label) => label.name);
+  const severity = names.includes(DEVIN_REVIEW) ? SEVERITY.exec(issue.body)?.[1] : undefined;
+  if (severity !== undefined && !names.some((name) => name.startsWith("priority/"))) names.push(`priority/${severity}`);
   let rank = PRIORITY.length;
   for (const [index, label] of PRIORITY.entries()) {
     if (names.includes(label) && index < rank) rank = index;
@@ -53,11 +59,10 @@ export function candidates(
   openPullRequests: { title: string; body: string }[],
   owner: string,
 ): ListedIssue[] {
-  // "#<number>" counts only when no digit follows it, so "#22" does not
-  // mention issue 2 and "#300" does not mention issue 30.
+  // "owner/name#12" is an issue of another repository.
   const mentioned = new Set<number>();
   for (const pr of openPullRequests) {
-    for (const match of `${pr.title}\n${pr.body}`.matchAll(/#(\d+)(?!\d)/g)) {
+    for (const match of `${pr.title}\n${pr.body}`.matchAll(/(?<![\w/.-])#(\d+)/g)) {
       mentioned.add(Number(match[1]));
     }
   }
@@ -74,6 +79,22 @@ export function candidates(
     .sort((a, b) => priorityRank(a) - priorityRank(b) || b.number - a.number);
 }
 
+export type ListedComment = { body: string; author_association: string; user: { login: string; type: string } | null };
+
+// Comments become part of the prompt too, so only the owner's are read, and the
+// ones this workflow left: the owner's answer needs the question it answers.
+export function trustedComments(comments: ListedComment[]): string[] {
+  return comments
+    .filter(
+      (comment) =>
+        comment.author_association === "OWNER" ||
+        (comment.user?.type === "Bot" &&
+          comment.user.login === "github-actions[bot]" &&
+          comment.body.includes("<!-- devin-issue -->")),
+    )
+    .map((comment) => comment.body);
+}
+
 const IssueJson = z.object({
   number: z.number().int(),
   title: z.string(),
@@ -86,20 +107,23 @@ const IssueJson = z.object({
 });
 
 const PrJson = z.object({
+  number: z.number().int(),
   title: z.string(),
   body: z.string().nullable(),
-  files: z.array(z.object({ path: z.string() })),
+  isCrossRepository: z.boolean(),
 });
 
-const CommentsJson = z.object({
-  comments: z.array(
+// --slurp wraps the pages in one more array.
+const FilePages = z.array(z.array(z.object({ filename: z.string() })));
+const CommentPages = z.array(
+  z.array(
     z.object({
-      authorAssociation: z.string(),
-      author: z.object({ login: z.string() }).nullable(),
+      author_association: z.string(),
+      user: z.object({ login: z.string(), type: z.string() }).nullable(),
       body: z.string(),
     }),
   ),
-});
+);
 
 // A failed call or an output of another shape is an error, never an empty
 // list: picking from a partial read would silently skip real candidates.
@@ -140,12 +164,28 @@ const main = () => {
     author: issue.author ?? { login: "" },
     labels: issue.labels,
   }));
+  // A pull request from a fork is anyone's: its text could take every issue
+  // out of the running, and its file names would end up in the prompt.
   const prs = ghParsed(
     z.array(PrJson),
-    ["pr", "list", "--state", "open", "--limit", "200", "--json", "number,title,body,files"],
+    ["pr", "list", "--state", "open", "--limit", "200", "--json", "number,title,body,isCrossRepository"],
     "gh pr list",
-  );
-  const openFiles = [...new Set(prs.flatMap((pr) => pr.files.map((file) => file.path)))].sort();
+  ).filter((pr) => !pr.isCrossRepository);
+  // Not gh pr list's own files field, which holds the first 100 of a pull
+  // request and does not say so.
+  const openFiles = [
+    ...new Set(
+      prs.flatMap((pr) =>
+        ghParsed(
+          FilePages,
+          ["api", "--paginate", "--slurp", `repos/${repo}/pulls/${pr.number}/files?per_page=100`],
+          `the files of pull request ${pr.number}`,
+        )
+          .flat()
+          .map((file) => file.filename),
+      ),
+    ),
+  ].sort();
 
   const picked = candidates(
     issues,
@@ -155,18 +195,13 @@ const main = () => {
 
   const out: Candidate[] = [];
   for (const issue of picked) {
-    const view = ghParsed(
-      CommentsJson,
-      ["issue", "view", String(issue.number), "--json", "comments"],
-      `gh issue view ${issue.number}`,
+    const comments = trustedComments(
+      ghParsed(
+        CommentPages,
+        ["api", "--paginate", "--slurp", `repos/${repo}/issues/${issue.number}/comments?per_page=100`],
+        `the comments of issue ${issue.number}`,
+      ).flat(),
     );
-    const comments = view.comments
-      .filter(
-        (comment) =>
-          comment.authorAssociation === "OWNER" ||
-          (comment.author?.login === "github-actions" && comment.body.includes("<!-- devin-issue -->")),
-      )
-      .map((comment) => comment.body);
     out.push({ number: issue.number, title: issue.title, body: issue.body, comments });
   }
 

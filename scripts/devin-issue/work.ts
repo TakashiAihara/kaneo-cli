@@ -1,7 +1,7 @@
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { parseRaw, problems as gateProblems } from "./gate";
+import { collisions, parseDiff, problems as gateProblems } from "./gate";
 
 // The decisions of the unattended issue worker: which reply counts as an
 // answer, when a turn goes back to Devin with feedback, and when an issue is
@@ -20,23 +20,17 @@ export type Deps = {
   openFiles: string[];
   fresh(): Promise<void>;
   devin(mode: "implement" | "review", prompt: string): Promise<string>;
-  problems(): Promise<string[]>;
+  gate(): Promise<{ problems: string[]; collisions: string[] }>;
   check(): Promise<{ ok: boolean; output: string }>;
   diff(): Promise<string>;
   minutes(): number;
   record(outcome: Outcome): Promise<void>;
 };
 
-const ImplementationReply = z
-  .discriminatedUnion("status", [
-    z.object({ status: z.literal("implemented"), summary: z.string().min(1), title: z.string() }),
-    z.object({
-      status: z.enum(["needs_decision", "not_reproducible", "blocked"]),
-      summary: z.string().min(1),
-      title: z.string().optional(),
-    }),
-  ])
-  .refine((reply) => reply.title === undefined || commitTitle(reply.title));
+const ImplementationReply = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("implemented"), summary: z.string().min(1), title: z.string().refine(commitTitle) }),
+  z.object({ status: z.enum(["needs_decision", "not_reproducible", "blocked"]), summary: z.string().min(1) }),
+]);
 
 type Implementation = z.infer<typeof ImplementationReply>;
 
@@ -51,20 +45,22 @@ const ReviewReply = z.array(
 );
 
 // One line of at most 100 characters: fix|feat|refactor|perf, an optional
-// (scope), ": ", then the text.
+// (scope), ": ", then the text. It becomes a commit subject on main, where "@"
+// would notify someone and "#12" could close another issue.
 function commitTitle(title: string): boolean {
   return (
     title.length <= 100 &&
     !title.includes("\n") &&
     !title.includes("\r") &&
-    /^(?:fix|feat|refactor|perf)(?:\([^)\n]*\))?: \S/.test(title)
+    /^(?:fix|feat|refactor|perf)(?:\([^)\n]*\))?: [^\s@#][^@#]*$/.test(title)
   );
 }
 
 // The last ```json fenced block is the answer; without one the whole reply
-// has to be the JSON.
+// has to be the JSON. Only a fence at the start of a line ends it: a finding
+// can quote a fenced snippet inside a JSON string, where no line starts.
 const replyJson = (reply: string): string => {
-  const blocks = [...reply.matchAll(/```json[ \t]*\r?\n([\s\S]*?)```/g)];
+  const blocks = [...reply.matchAll(/^```json[ \t]*\r?\n([\s\S]*?)^```/gm)];
   const last = blocks.at(-1);
   return last === undefined ? reply : last[1]!;
 };
@@ -90,7 +86,9 @@ export function parseReview(reply: string): Finding[] | undefined {
 
 const MAX_CANDIDATES = 3;
 const MAX_TURNS = 3;
-const TIME_LIMIT_MINUTES = 240;
+// A turn started just before this can take 40 minutes to implement, 60 to
+// check and 80 to be reviewed twice. The step in devin-issue.yml ends after 345.
+const TIME_LIMIT_MINUTES = 160;
 
 const issueSection = (candidate: Candidate): string => `----- BEGIN ISSUE #${candidate.number} -----
 Number: ${candidate.number}
@@ -115,15 +113,15 @@ const implementPrompt = (
 
 You can read, search and edit files in /repo, but you cannot run commands: the checks are run for you and their output comes back as feedback on a later turn.
 
-Read README.md's "Develop" section and the code next to the change, and follow its patterns. Fix the cause of the problem. Add or extend tests so that at least one test fails without your source change; parity scenarios live in tests/parity/scenarios.ts and their goldens are recorded automatically, so do not write golden files by hand. The tests that exist today must keep passing against your new source.
+Read README.md's "Develop" section and the code next to the change, and follow its patterns. Fix the cause of the problem. Add or extend tests so that at least one test fails without your source change; parity scenarios live in tests/parity/scenarios.ts and their goldens are recorded automatically, so do not write golden files by hand. The tests that exist today must keep passing against your new source, and under tests/ you may only add: no existing line or file there may be changed or removed, so put a new import on a line of its own or write a new test file.
 
-Only src/, tests/, docs/ and README.md may change, and no path segment may start with ".". Generated files in src/api/gen are regenerated automatically. Comments in code say why, not what, and never describe the change history. Do not touch anything the issue does not ask for.
+A test only counts if it runs on the old source and fails there: one that cannot load because it imports something new does not. Only src/, tests/, docs/ (not docs/design/) and README.md may change, and no path segment may start with ".". Generated files in src/api/gen are regenerated automatically. Comments in code say why, not what, and never describe the change history. Do not touch anything the issue does not ask for.
 
 Reply with one \`\`\`json fenced block:
 {"status": "...", "summary": "...", "title": "..."}
 
 status is one of:
-- "implemented": the change is complete. title is required: one line of at most 100 characters, a conventional commit subject in English — fix, feat, refactor or perf, an optional (scope), ": ", then the text, like "fix(cli): accept a name".
+- "implemented": the change is complete. title is required: one line of at most 100 characters without "@" or "#", a conventional commit subject in English — fix, feat, refactor or perf, an optional (scope), ": ", then the text, like "fix(cli): accept a name".
 - "needs_decision": answer this WITHOUT editing when the issue leaves a choice a user would see — a command, flag or key name, an output format, which of several options — or when the change would alter what an existing test or golden pins.
 - "not_reproducible": the code already behaves as asked; say which lines show it.
 - "blocked": the issue can only be fixed in one of these files, which open pull requests change and you may not: ${
@@ -146,13 +144,13 @@ const reviewPrompt = (
   diff: string,
 ): string => `You are reviewing a change that another Devin session made for a GitHub issue. The changed copy of the repository is at /repo; you can read and search it, but you cannot run commands. You did not write this change.
 
-The diff under review:
+The diff under review, without the files a script wrote: the generated client in src/api/gen, and the recorded outputs in tests/parity/golden. Read the new files there: they pin whatever the change prints, right or wrong.
 
 ----- BEGIN DIFF -----
 ${diff}
 ----- END DIFF -----
 
-Verify each finding in the code before reporting it; report only what you verified. severity "blocking" is only for: the issue is not actually fixed, a regression, data loss, a security problem, or a test that cannot fail for the reason it names. Everything else is "minor".
+Verify each finding in the code before reporting it; report only what you verified. severity "blocking" is only for: the issue is not actually fixed, a regression, data loss, a security problem, an existing test made weaker, or a test that cannot fail for the reason it names. Everything else is "minor".
 
 Reply with one \`\`\`json fenced block: an array of findings, or [] when there is nothing to report.
 [{"path": "...", "line": 1, "severity": "blocking" | "minor", "title": "...", "body": "..."}]
@@ -164,7 +162,13 @@ ${DATA_NOTE}
 ${issueSection(candidate)}
 `;
 
-const MALFORMED_REPLY = `Your reply was not the requested JSON. Reply with exactly one \`\`\`json fenced block holding {"status": "implemented" | "needs_decision" | "not_reproducible" | "blocked", "summary": "<non-empty, in Japanese>", "title": "<conventional commit subject in English, required for implemented>"}, or nothing else parseable as that object.`;
+const MALFORMED_REPLY = `Your turn ended without the requested JSON, or ran out of time. Reply with less exploration if it did. Your reply was not the requested JSON. Reply with exactly one \`\`\`json fenced block holding {"status": "implemented" | "needs_decision" | "not_reproducible" | "blocked", "summary": "<non-empty, in Japanese>", "title": "<conventional commit subject in English, required for implemented>"}, or nothing else parseable as that object.`;
+
+const collision = (paths: string[]): string =>
+  `オープンなプルリクエストも変更しているファイルに触れる必要があります: ${paths.join(", ")}`;
+
+const refusal = (found: string[]): string =>
+  `The change was refused:\n${found.map((problem) => `- ${problem}`).join("\n")}`;
 
 const formatFindings = (findings: Finding[]): string =>
   findings
@@ -174,6 +178,8 @@ const formatFindings = (findings: Finding[]): string =>
 // Returns true when the next candidate may start; false when the run is
 // over — an implemented issue or a given-up one ends it either way.
 const workIssue = async (candidate: Candidate, deps: Deps): Promise<boolean> => {
+  // An issue nobody started on is not at fault for the time others took.
+  if (deps.minutes() > TIME_LIMIT_MINUTES) return false;
   await deps.fresh();
   let feedback: string | undefined;
   let turns = 0;
@@ -183,10 +189,7 @@ const workIssue = async (candidate: Candidate, deps: Deps): Promise<boolean> => 
   let blockingSeen = false;
 
   for (;;) {
-    // minutes() is read before every turn; only a turn after the first of an
-    // issue can give up on the limit.
-    const elapsed = deps.minutes();
-    if (turns > 0 && elapsed > TIME_LIMIT_MINUTES) {
+    if (turns > 0 && deps.minutes() > TIME_LIMIT_MINUTES) {
       await deps.record({
         issue: candidate.number,
         status: "failed",
@@ -205,14 +208,21 @@ const workIssue = async (candidate: Candidate, deps: Deps): Promise<boolean> => 
       await deps.record({ issue: candidate.number, status: parsed.status, text: parsed.summary });
       return true;
     } else {
-      const refused = await deps.problems();
-      if (refused.length > 0) {
-        feedback = `The change was refused:\n${refused.map((problem) => `- ${problem}`).join("\n")}`;
+      const before = await deps.gate();
+      if (before.collisions.length > 0) {
+        await deps.record({ issue: candidate.number, status: "blocked", text: collision(before.collisions) });
+        return true;
+      }
+      if (before.problems.length > 0) {
+        feedback = refusal(before.problems);
         failed += 1;
       } else {
         const result = await deps.check();
-        if (!result.ok) {
-          feedback = result.output;
+        // The checks also format and regenerate, which can reach further than
+        // the edits did.
+        const after = result.ok ? await deps.gate() : before;
+        if (!result.ok || after.problems.length > 0) {
+          feedback = result.ok ? refusal(after.problems) : result.output;
           failed += 1;
         } else {
           const prompt = reviewPrompt(candidate, await deps.diff());
@@ -327,14 +337,15 @@ const main = async () => {
       if (run.exitCode !== 0) throw new Error(`devin.sh ${mode} failed with exit code ${run.exitCode}`);
       return readFileSync(replyPath, "utf8");
     },
-    problems: async () => {
+    gate: async () => {
       stage(workTree, indexFile);
       const raw = git(
-        ["diff", "--cached", "--raw", "-z", "--no-renames", "--no-color", "--abbrev=40", "HEAD"],
+        ["diff", "--cached", "--raw", "--numstat", "-z", "--no-renames", "--no-color", "--abbrev=40", "HEAD"],
         workTree,
         indexFile,
       );
-      return gateProblems(parseRaw(raw), pick.openFiles);
+      const changes = parseDiff(raw);
+      return { problems: gateProblems(changes), collisions: collisions(changes, pick.openFiles) };
     },
     check: async () => {
       const run = Bun.spawnSync([join(import.meta.dir, "check.sh"), base, workTree, checkLog], {

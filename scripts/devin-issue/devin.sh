@@ -60,26 +60,58 @@ cat > "$home/.config/devin/config.json" <<EOF
 }
 EOF
 
+# Installed by a container that has no key: a package's install script is
+# someone else's code. Kept for the later sessions of the run.
+cli=$(dirname "$LOGS")/devin-$DEVIN_VERSION
+if [ ! -e "$cli/node_modules/.bin/devin" ]; then
+  mkdir -p "$cli"
+  docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$cli:/cli" "$image" \
+    npm install --prefix /cli --no-audit --no-fund "devin@$DEVIN_VERSION" > "$session/npm.log" 2>&1 \
+    || { cat "$session/npm.log"; echo "::error::could not install devin@$DEVIN_VERSION"; exit 1; }
+fi
+
+# Devin runs the hooks and MCP servers a repository's .devin names, next to the
+# key, and no deny rule stops that. An earlier turn, or code the checks ran,
+# could have left one in this copy.
+find "$repo" -name .devin -not -path "$repo/node_modules/*" -prune -exec rm -rf {} +
+
 read -r -d '' inner <<'EOF' || true
 # Handed back on every way out, so the caller, running as another user, can
 # read and remove what root wrote. The exit status stays the script's own.
 # node_modules is mounted read-only and stays the caller's.
-trap 'chown -R "$4:$5" /devin-home; [ "$6" = ro ] || find /repo -path /repo/node_modules -prune -o -exec chown -h "$4:$5" {} +' EXIT
-npm install -g "devin@$2" > /devin-home/out/npm.log 2>&1 || { cat /devin-home/out/npm.log; echo "::error::could not install devin@$2"; exit 1; }
+trap 'chown -R "$3:$4" /devin-home; [ "$5" = ro ] || find /repo -path /repo/node_modules -prune -o -exec chown -h "$3:$4" {} +' EXIT
+credentials=/devin-home/.local/share/devin/credentials.toml
+# In a shell variable, not exported: a file or an environment could be read.
+kept=$(cat "$credentials")
+# One deadline for all attempts, so a turn has a length the caller can plan on.
+end=$((SECONDS + 2400))
 for attempt in 1 2 3; do
   rc=0
-  timeout -k 30 40m devin --process-model in-process -p --respect-workspace-trust false --permission-mode "$3" --model "$1" --prompt-file /devin-home/prompt.md \
+  : > /devin-home/out/stderr.log
+  printf '%s\n' "$kept" > "$credentials"
+  # Devin reads the key once, at the start. Its read and grep tools reach the
+  # whole container, so the file is gone before the model's first turn.
+  (
+    until grep -q "You're all set" /devin-home/out/stderr.log; do sleep 0.1; done
+    rm -f "$credentials"
+  ) & watcher=$!
+  timeout -k 30 $((end - SECONDS)) /cli/node_modules/.bin/devin --process-model in-process -p --respect-workspace-trust false --permission-mode "$2" --model "$1" --prompt-file /devin-home/prompt.md \
     < /dev/null > /devin-home/out/reply.md 2> /devin-home/out/stderr.log || rc=$?
+  kill "$watcher" 2> /dev/null || true
   # The login banner names the account by its mail address, and the log of a
   # public repository is public.
   sed -i '/Logged in as/d' /devin-home/out/stderr.log
-  echo "devin attempt $attempt: exit $rc"
+  echo "devin attempt $attempt: exit $rc after ${SECONDS}s"
   case "$rc" in
     124 | 137) echo "::warning::Devin ran into the 40 minute limit"; : > /devin-home/out/reply.md; exit 0 ;;
   esac
   [ "$rc" = 0 ] && [ -s /devin-home/out/reply.md ] && exit 0
   grep -qF 'The model ended its turn without a response' /devin-home/out/stderr.log || break
-  if [ "$attempt" = 3 ]; then echo "::warning::Devin gave no reply in 3 attempts"; : > /devin-home/out/reply.md; exit 0; fi
+  if [ "$attempt" = 3 ] || [ $((end - SECONDS)) -lt 60 ]; then
+    echo "::warning::Devin gave no reply in $attempt attempts"
+    : > /devin-home/out/reply.md
+    exit 0
+  fi
 done
 tail -n 30 /devin-home/out/stderr.log
 echo "::error::Devin could not run (exit $rc)"
@@ -92,9 +124,10 @@ rc=0
 docker run --rm \
   -v "$repo:/repo:$mount" \
   -v "$repo/node_modules:/repo/node_modules:ro" \
+  -v "$cli:/cli:ro" \
   -v "$home:/devin-home" \
   -e HOME=/devin-home -e XDG_CONFIG_HOME=/devin-home/.config -e XDG_DATA_HOME=/devin-home/.local/share \
-  -w /repo "$image" bash -c "$inner" bash "$MODEL" "$DEVIN_VERSION" "$permission" "$(id -u)" "$(id -g)" "$mount" || rc=$?
+  -w /repo "$image" bash -c "$inner" bash "$MODEL" "$permission" "$(id -u)" "$(id -g)" "$mount" || rc=$?
 
 cp "$prompt" "$session/prompt.md"
 cp -R "$home/out/." "$session/"

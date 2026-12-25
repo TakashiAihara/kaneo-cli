@@ -4,51 +4,73 @@ import { readFileSync } from "node:fs";
 // by itself, from a copy outside the repository, so it imports nothing that
 // has to be installed:
 //
-//   bun gate.ts <output of git diff --raw -z>
+//   bun gate.ts <output of git diff --raw --numstat -z>
 
-export type Change = { path: string; mode: string };
+// mode is the new file mode, 000000 for a deletion. removed counts the lines
+// of the old file that are gone, and is undefined for a binary file.
+export type Change = { path: string; mode: string; removed: number | undefined };
 
-// `git diff --raw -z` emits "<meta>\0<path>\0" pairs; the meta's second mode
-// field is the new file mode, 000000 for a deletion.
-export function parseRaw(raw: string): Change[] {
-  const parts = raw === "" ? [] : raw.replace(/\0$/, "").split("\0");
-  const changes: Change[] = [];
-  for (let i = 0; i < parts.length; i += 2) {
-    const fields = parts[i]!.split(" ");
+// "<meta>\0<path>\0" for every file, then "<added>\t<removed>\t<path>\0" for
+// every file again.
+export function parseDiff(output: string): Change[] {
+  const shape = () => new Error("git diff --raw --numstat -z returned an unexpected shape");
+  const parts = output === "" ? [] : output.replace(/\0$/, "").split("\0");
+  const modes = new Map<string, string>();
+  let i = 0;
+  for (; parts[i]?.startsWith(":"); i += 2) {
+    const mode = parts[i]!.split(" ")[1];
     const path = parts[i + 1];
-    if (!parts[i]!.startsWith(":") || fields.length !== 5 || path === undefined || path === "") {
-      throw new Error("git diff --raw returned an unexpected shape");
-    }
-    changes.push({ path, mode: fields[1]! });
+    if (mode === undefined || !path) throw shape();
+    modes.set(path, mode);
   }
+  const changes = parts.slice(i).map((part): Change => {
+    const fields = /^(?:\d+\t(\d+)|-\t-)\t([\s\S]+)$/.exec(part);
+    const mode = fields && modes.get(fields[2]!);
+    if (!fields || mode === undefined || mode === null) throw shape();
+    return { path: fields[2]!, mode, removed: fields[1] === undefined ? undefined : Number(fields[1]) };
+  });
+  if (changes.length !== modes.size) throw shape();
   return changes;
 }
 
-// git's new-file mode for each entry: 100644 and 100755 are regular files,
-// 000000 a deletion. A symlink (120000) or a submodule (160000) is refused
-// even under src/.
+// A symlink (120000) or a submodule (160000) is refused even under src/.
 const ALLOWED_MODES = new Set(["100644", "100755", "000000"]);
 
 const under = (path: string, dir: string) => path.startsWith(`${dir}/`);
 
 const inScope = (path: string) =>
-  path === "README.md" || under(path, "src") || under(path, "tests") || under(path, "docs");
+  path === "README.md" ||
+  under(path, "src") ||
+  under(path, "tests") ||
+  (under(path, "docs") && !under(path, "docs/design"));
 
 const hasHiddenSegment = (path: string) => path.split("/").some((segment) => segment.startsWith("."));
 
-export function problems(changes: Change[], openFiles: string[]): string[] {
-  const found: string[] = [];
+// The source files an open pull request changes too. Generated files are left
+// out: they follow from the others, and Devin does not write them.
+export function collisions(changes: Change[], openFiles: string[]): string[] {
   const open = new Set(openFiles);
-  for (const change of changes) {
+  return changes
+    .map((change) => change.path)
+    .filter((path) => under(path, "src") && !under(path, "src/api/gen") && open.has(path));
+}
+
+export function problems(changes: Change[]): string[] {
+  const found: string[] = [];
+  for (const { path, mode, removed } of changes) {
     // One path gives at most one problem, so the checks are exclusive.
-    if (!inScope(change.path)) {
-      found.push(`${change.path} is outside the allowed paths: only src/, tests/, docs/ and README.md`);
-    } else if (hasHiddenSegment(change.path)) {
-      found.push(`${change.path} has a path segment starting with "."`);
-    } else if (!ALLOWED_MODES.has(change.mode)) {
-      found.push(`${change.path} has mode ${change.mode}; only regular files and deletions may change`);
-    } else if (under(change.path, "src") && open.has(change.path)) {
-      found.push(`${change.path} is also changed by an open pull request`);
+    if (!inScope(path)) {
+      found.push(`${path} is outside the allowed paths: only src/, tests/, docs/ except docs/design/, and README.md`);
+    } else if (hasHiddenSegment(path)) {
+      found.push(`${path} has a path segment starting with "."`);
+    } else if (!ALLOWED_MODES.has(mode)) {
+      found.push(`${path} has mode ${mode}; only regular files and deletions may change`);
+    } else if (removed === undefined) {
+      found.push(`${path} is a binary file`);
+    } else if (under(path, "tests") && (removed > 0 || mode === "000000")) {
+      // Tonight's run still tests against the old copy, but tomorrow's would
+      // test against the weakened one.
+      found.push(`${path} loses or changes ${removed} existing lines; under tests/ lines and files may only be added`);
     }
   }
   if (!changes.some((change) => under(change.path, "src"))) {
@@ -58,9 +80,7 @@ export function problems(changes: Change[], openFiles: string[]): string[] {
 }
 
 if (import.meta.main) {
-  // The open pull requests were compared in the work job; this is about where
-  // the change may reach at all.
-  const found = problems(parseRaw(readFileSync(process.argv[2]!, "utf8")), []);
+  const found = problems(parseDiff(readFileSync(process.argv[2]!, "utf8")));
   for (const problem of found) console.log(`::error::${problem}`);
   if (found.length > 0) process.exitCode = 1;
 }

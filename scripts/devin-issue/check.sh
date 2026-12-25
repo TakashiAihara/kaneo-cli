@@ -20,23 +20,34 @@ docker image inspect "$image" > /dev/null 2>&1 || docker pull -q "$image" > /dev
 
 # core=0: a parity scenario kills a process with SIGSEGV, and a core file left
 # in its directory is a difference from the golden.
+# The limit is inside the container, so it ends with its command: a loop in the
+# change is not ended by bun's own test timeout.
 run() {
   docker run --rm --init --network none --ulimit core=0 --user "$(id -u):$(id -g)" -e HOME=/tmp \
     -v "$1:/repo" -v "$base/node_modules:/repo/node_modules:ro" -v "$bun:/usr/local/bin/bun:ro" \
-    -w /repo "$image" bash -c "$2" > "$3" 2>&1
+    -w /repo "$image" timeout -k 10 20m bash -c "$2" > "$3" 2>&1 || {
+    local rc=$?
+    [ "$rc" != 124 ] || echo "stopped after 20 minutes" >> "$3"
+    return "$rc"
+  }
 }
 # docker's own failures are 125 to 127; they say nothing about the change.
 verdict() {
   if [ "$1" -ge 125 ] && [ "$1" -le 127 ]; then cat "$2"; exit 2; fi
 }
 report() {
-  { echo "## $1"; echo; grep -v '^(pass)' "$2" | tail -n 150; echo; } >> "$log"
+  { echo "## $1"; echo; { grep -v '^(pass)' "$2" || echo "(no output)"; } | tail -n 150; echo; } >> "$log"
 }
 copy() {
   mkdir "$tmp/$1"
   tar -C "$2" --exclude=./node_modules -cf - . | tar -C "$tmp/$1" -xf -
   mkdir -p "$tmp/$1/node_modules"
 }
+
+# Goldens are recorded below. One written by hand, or left from a scenario an
+# earlier turn had, would be taken for a recorded one.
+rm -rf "$work/tests/parity/golden"
+cp -a "$base/tests/parity/golden" "$work/tests/parity/golden"
 
 rc=0
 run "$work" 'bun run generate && bun run fmt && bun run typecheck && bun run lint && bun run knip' "$tmp/quick.log" || rc=$?
@@ -79,11 +90,21 @@ if [ ! -s "$log" ]; then
   copy old-source "$base"
   rm -rf "$tmp/old-source/tests"
   cp -a "$work/tests" "$tmp/old-source/tests"
-  rc=0
-  run "$tmp/old-source" 'bun test --bail' "$tmp/old-source.log" || rc=$?
-  verdict "$rc" "$tmp/old-source.log"
-  if [ "$rc" = 0 ]; then
-    { echo "## no test fails without the change"; echo; echo "Every test of the changed copy also passes on the source of main. Add one that fails there."; } >> "$log"
+  mapfile -t tests < <(cd "$work" && find tests -name '*.test.ts' | while read -r f; do cmp -s "$f" "$base/$f" || printf './%s\n' "$f"; done)
+  if [ -n "$record" ]; then tests+=(./tests/parity/parity.test.ts); fi
+  : > "$tmp/old-source.log"
+  if [ "${#tests[@]}" -gt 0 ]; then
+    rc=0
+    run "$tmp/old-source" "bun test ${tests[*]@Q}" "$tmp/old-source.log" || rc=$?
+    verdict "$rc" "$tmp/old-source.log"
+  fi
+  # A file that imports something new does not load on the old source, whatever
+  # it asserts. Only a test that ran and failed says anything.
+  if ! grep -q '^(fail)' "$tmp/old-source.log"; then
+    { echo "## no test fails without the change"
+      echo
+      echo "On the source of main, no new or changed test ran and failed. A test that cannot load there because it imports something new does not count: test the behaviour through something main already has, such as a parity scenario that runs the command."
+    } >> "$log"
   fi
 fi
 

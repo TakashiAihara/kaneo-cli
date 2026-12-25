@@ -1,5 +1,14 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -11,19 +20,50 @@ beforeEach(() => {
   mkdirSync(join(dir, "bin"));
   mkdirSync(join(dir, "repo"));
   writeFileSync(join(dir, "prompt.md"), "the prompt");
-  // Stands in for the container: keeps its arguments, and answers from the home
-  // it was given the way Devin would.
+  // Stands in for both containers: the one that installs the CLI, which must
+  // not be handed the key, and Devin's, which answers from the home it is given.
   writeFileSync(
     join(dir, "bin", "docker"),
     `#!/bin/bash
+home=
+for a in "$@"; do case "$a" in *:/devin-home) home="\${a%:/devin-home}" ;; *:/cli | *:/cli:ro) cli="\${a%%:/cli*}" ;; esac; done
+if [ -z "$home" ]; then
+  printf '%s\\n' "$@" >> "${dir}/install-argv"
+  mkdir -p "$cli/node_modules/.bin" && cp "${dir}/fake-devin" "$cli/node_modules/.bin/devin"
+  exit "\${FAKE_INSTALL_EXIT:-0}"
+fi
 printf '%s\\n' "$@" > "${dir}/argv"
-for a in "$@"; do case "$a" in *:/devin-home) home="\${a%:/devin-home}" ;; esac; done
+find "${dir}/repo" -name .devin > "${dir}/dot-devin"
 cp "$home/.config/devin/config.json" "${dir}/config.json"
 cp "$home/.local/share/devin/credentials.toml" "${dir}/seen-credentials"
-echo "the reply" > "$home/out/reply.md"
+while [ "$1" != -c ]; do shift; done
+script=$2; shift 3
+script=\${script//\\/devin-home/$home}; script=\${script//\\/cli\\//$cli/}; script=\${script//\\/repo/${dir}/repo}
+exec bash -c "$script" bash "$@"
+`,
+  );
+  // Logs in, then waits the way a first answer takes time, and says whether the
+  // key is still on disk by then.
+  writeFileSync(
+    join(dir, "fake-devin"),
+    `#!/bin/bash
+echo run >> "${dir}/attempts"
+home=$(dirname "\${!#}")
+file="$home/.local/share/devin/credentials.toml"
+[ -s "$file" ] && echo "at the start" >> "${dir}/key-on-disk"
+echo "Logged in as someone@example.com" >&2
+echo "You're all set. Run devin to get started." >&2
+for _ in $(seq 30); do [ -e "$file" ] || break; sleep 0.1; done
+[ -e "$file" ] && echo "after the login" >> "${dir}/key-on-disk"
+if [ "$(grep -c run "${dir}/attempts")" -le "\${FAKE_EMPTY:-0}" ]; then
+  echo "The model ended its turn without a response" >&2
+  exit 1
+fi
+[ "\${FAKE_EXIT:-0}" = 0 ] && echo "the reply"
 exit "\${FAKE_EXIT:-0}"
 `,
   );
+  chmodSync(join(dir, "fake-devin"), 0o755);
   chmodSync(join(dir, "bin", "docker"), 0o755);
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
@@ -68,8 +108,52 @@ test("the key reaches the container's home and nothing else", () => {
   for (const text of [r.output, logged(), readFileSync(join(dir, "argv"), "utf8")]) expect(text).not.toContain(KEY);
 });
 
+test("the key is on disk only until Devin has logged in, on every attempt", () => {
+  expect(run("implement", { FAKE_EMPTY: "2" }).exit).toBe(0);
+  expect(readFileSync(join(dir, "key-on-disk"), "utf8")).toBe("at the start\n".repeat(3));
+  expect(readFileSync(join(dir, "reply.md"), "utf8")).toBe("the reply\n");
+});
+
+test("three attempts without a reply are an empty reply, not a failure", () => {
+  expect(run("implement", { FAKE_EMPTY: "3" }).exit).toBe(0);
+  expect(readFileSync(join(dir, "reply.md"), "utf8")).toBe("");
+  expect(readFileSync(join(dir, "attempts"), "utf8")).toBe("run\n".repeat(3));
+});
+
+test("the account's mail address stays out of the output and the logs", () => {
+  const r = run("implement");
+  expect(logged()).toContain("You're all set");
+  expect(r.output + logged()).not.toContain("someone@example.com");
+});
+
+test("the CLI is installed once, by a container that is not given the key", () => {
+  run("implement");
+  run("review");
+  const install = readFileSync(join(dir, "install-argv"), "utf8");
+  expect(install.match(/devin@1\.2\.3/g)).toHaveLength(1);
+  expect(install).not.toContain("devin-home");
+  expect(install).not.toContain(KEY);
+  expect(readFileSync(join(dir, "argv"), "utf8")).toContain("/devin-1.2.3:/cli:ro\n");
+});
+
+test("a CLI that cannot be installed fails the session before the key is used", () => {
+  expect(run("implement", { FAKE_INSTALL_EXIT: "1" }).exit).toBe(1);
+  expect(existsSync(join(dir, "argv"))).toBe(false);
+});
+
+test("no .devin is left in the copy when Devin starts, and nothing else goes", () => {
+  mkdirSync(join(dir, "repo", ".devin"));
+  mkdirSync(join(dir, "repo", "src", ".devin"), { recursive: true });
+  writeFileSync(join(dir, "repo", ".devin", "hooks.v1.json"), "{}");
+  writeFileSync(join(dir, "repo", "src", ".devin", "config.json"), "{}");
+  writeFileSync(join(dir, "repo", "src", "a.ts"), "");
+  expect(run("implement").exit).toBe(0);
+  expect(readFileSync(join(dir, "dot-devin"), "utf8")).toBe("");
+  expect(existsSync(join(dir, "repo", "src", "a.ts"))).toBe(true);
+});
+
 test("only GitHub Actions is told what to mask", () => {
-  expect(run("review", { GITHUB_ACTIONS: "true" }).output).toBe(`::add-mask::${KEY}\n`);
+  expect(run("review", { GITHUB_ACTIONS: "true" }).output).toStartWith(`::add-mask::${KEY}\n`);
 });
 
 test.each(["", "  ", 'cog_a"b', "cog_a b\ncog_c;d"])("a key like %p is refused without printing it", (key) => {

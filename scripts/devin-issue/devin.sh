@@ -27,8 +27,9 @@ if [ -z "$key" ] || [ -n "$(printf '%s' "$key" | LC_ALL=C tr -d 'A-Za-z0-9_-')" 
   exit 1
 fi
 # The trimmed key can differ from the registered secret, which is what GitHub
-# masks. After the check, so a refused value is never echoed.
-echo "::add-mask::$key"
+# masks. After the check, so a refused value is never echoed. Only there: any
+# other place this runs would print the key instead of hiding it.
+if [ "${GITHUB_ACTIONS:-}" = true ]; then echo "::add-mask::$key"; fi
 
 umask 077
 mkdir -p "$LOGS"

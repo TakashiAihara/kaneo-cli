@@ -42,7 +42,7 @@ export const mcpCommand: Command<App> = {
         // A key that is refused fails the start, not every tool call after it.
         await listWorkspaces();
 
-        const server = Bun.serve({ hostname: String(flags.host), port, fetch: (req) => handle(req, token) });
+        const server = Bun.serve({ hostname: String(flags.host), port, fetch: (req, srv) => handle(req, token, srv) });
         writeSync(2, `kaneo: MCP server listening on ${new URL(MCP_PATH, server.url)}\n`);
         // Runs until the process is stopped; run() returning would exit it.
         // SIGTERM and SIGINT let the calls in flight finish first.

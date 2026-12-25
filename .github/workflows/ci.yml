@@ -4,8 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
-  # devin-issue starts a run on main after it merged: a push made with
-  # GITHUB_TOKEN starts none.
+  # devin-issue starts a run on main after it merged, since a push made with
+  # GITHUB_TOKEN starts none, and release.yml asks for one.
   workflow_dispatch:
   # devin-issue runs these checks on a change that is not a commit yet.
   workflow_call:

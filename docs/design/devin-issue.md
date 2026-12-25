@@ -6,11 +6,12 @@ A nightly GitHub Actions run takes one open issue, has Devin implement it, check
 
 - One run does everything: implementation, checks, review, pull request, merge
   - A pull request opened with `GITHUB_TOKEN` gets its CI in an approval-required state, so the checks run before it exists
+  - A push made with it starts no workflow, and a workflow it starts by hand triggers no `workflow_run` when it ends, so the run starts CI and the release itself
   - Rejected: a GitHub App or a personal token. It would put a write key where jobs run
 - At most one issue is merged per run
 - Devin has the Devin key and no shell; whatever runs code has no key
   - Devin edits files in a container. Checks run in another container with no network and no credentials, and their output goes back to Devin as the next prompt
-  - The key file is deleted as soon as Devin has logged in, before the model's first turn: its read and grep tools reach the whole container, and a deny rule on the directory does not hold for grep
+  - The key file is deleted as soon as Devin has read it, before the model's first turn: its read and grep tools reach the whole container, and a deny rule on the directory does not hold for grep. A session that ends with the file still there is thrown away
   - Rejected: letting Devin run the tests itself. Any package the tests load could then read the key
 - The workflow and its scripts live in this repository
   - Rejected for now: a reusable workflow. The checks are specific to this repository, and nothing else calls it yet
@@ -27,18 +28,19 @@ flowchart TB
   R -->|"blocking finding, second time"| F["report<br/>label and comment the issue"]
   R --> V["ci and guard<br/>from a clean checkout"]
   V -->|fails| F
-  V --> M["merge<br/>pull request, squash, dispatch ci"]
-  M --> L["release.yml, as for any commit on main"]
+  V --> M["merge<br/>pull request, squash"]
+  M --> L["release<br/>start ci.yml, then release.yml, and wait for both"]
 ```
 
-| job       | runs code from the change             | Devin key | writes to GitHub                         |
-| --------- | ------------------------------------- | --------- | ---------------------------------------- |
-| pick      | no                                    | no        | no                                       |
-| work      | only in the container without network | yes       | no                                       |
-| ci, guard | yes                                   | no        | no                                       |
-| merge     | no                                    | no        | contents, pull requests, issues, actions |
-| report    | no                                    | no        | issues                                   |
-| stop      | no                                    | no        | actions                                  |
+| job       | runs code from the change             | Devin key | writes to GitHub                |
+| --------- | ------------------------------------- | --------- | ------------------------------- |
+| pick      | no                                    | no        | no                              |
+| work      | only in the container without network | yes       | no                              |
+| ci, guard | yes                                   | no        | no                              |
+| merge     | no                                    | no        | contents, pull requests, issues |
+| release   | no                                    | no        | actions                         |
+| report    | no                                    | no        | issues                          |
+| stop      | no                                    | no        | actions                         |
 
 It needs the secret `DEVIN_API_KEY` and the repository setting that lets GitHub Actions create pull requests.
 

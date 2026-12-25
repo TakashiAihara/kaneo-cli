@@ -237,8 +237,8 @@ jobs:
       contents: write
       pull-requests: write
       issues: write
-      # To start ci on main: a push made with this token starts no workflow.
-      actions: write
+    outputs:
+      sha: ${{ steps.merge.outputs.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -250,6 +250,7 @@ jobs:
           path: ${{ runner.temp }}/change
 
       - name: open the pull request and merge it
+        id: merge
         env:
           GH_TOKEN: ${{ github.token }}
           PATCH_SHA256: ${{ needs.work.outputs.patch-sha256 }}
@@ -302,10 +303,65 @@ jobs:
             sleep 10
           done
           [ -n "$merged" ] || { echo "::error::could not merge $url"; exit 1; }
-          state="$(gh pr view "$url" --json state --jq .state)"
-          [ "$state" = MERGED ] || { echo "::error::$url is $state after the merge"; exit 1; }
+          state="$(gh pr view "$url" --json state,mergeCommit --jq '"\(.state) \(.mergeCommit.oid)"')"
+          [ "${state%% *}" = MERGED ] || { echo "::error::$url is $state after the merge"; exit 1; }
+          echo "sha=${state#* }" >> "$GITHUB_OUTPUT"
           gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$branch" > /dev/null 2>&1 || true
-          gh workflow run ci.yml --ref main
+
+  # A push made with GITHUB_TOKEN starts no workflow, and the end of a ci run it
+  # started by hand starts none either, so both are started here and waited for:
+  # a merge that is never released would otherwise look like a good night.
+  release:
+    needs: merge
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: check and release main
+        timeout-minutes: 80
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ needs.merge.outputs.sha }}
+        run: |
+          set -eu
+          main="$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq '.object.sha')"
+          if [ "$main" != "$SHA" ]; then
+            echo "main moved on to $main; the push that did it has its own ci and release"
+            exit 0
+          fi
+          # Starts a workflow on main and waits for that run to succeed.
+          start() {
+            local since id result
+            since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            gh workflow run "$1" --ref main
+            id=""
+            for _ in $(seq 20); do
+              sleep 6
+              id="$(gh api "repos/$GH_REPO/actions/workflows/$1/runs?event=workflow_dispatch&branch=main&created=%3E%3D$since&per_page=1" --jq '.workflow_runs[0].id // empty')"
+              [ -z "$id" ] || break
+            done
+            [ -n "$id" ] || { echo "::error::$1 was started but no run of it showed up"; return 1; }
+            echo "$1: $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$id"
+            while :; do
+              result="$(gh api "repos/$GH_REPO/actions/runs/$id" --jq '"\(.status) \(.conclusion)"')"
+              case "$result" in
+                "completed success") return 0 ;;
+                completed*) echo "::error::$1 ended as $result"; return 1 ;;
+              esac
+              sleep 30
+            done
+          }
+          start ci.yml
+          start release.yml
+          # The run is green too when it finds nothing to do.
+          tag="$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)"
+          released="$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)"
+          echo "latest release: $tag ($released)" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$released" = "$SHA" ] || [ "$(gh api "repos/$GH_REPO/compare/$SHA...$released" --jq .status)" = ahead ] \
+            || { echo "::error::the latest release does not hold $SHA"; exit 1; }
 
   report:
     needs: [work, ci, guard]
@@ -348,7 +404,7 @@ jobs:
           jq -e 'all(.status != "failed")' "$RUNNER_TEMP/change/outcomes.json" > /dev/null || { echo "::error::an issue was given up"; exit 1; }
 
   stop:
-    needs: [pick, work, ci, guard, merge, report]
+    needs: [pick, work, ci, guard, merge, release, report]
     # failure() leaves out a job that ran out of time: that one is cancelled.
     if: always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
     runs-on: ubuntu-latest

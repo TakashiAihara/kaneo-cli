@@ -1,9 +1,7 @@
 name: release
 
 on:
-  # Every push to main that passes CI is released, and so is a ci run started by
-  # hand on main, which is how devin-issue has its merge checked: a push made
-  # with GITHUB_TOKEN starts no run. install.sh fetches the latest
+  # Every push to main that passes CI is released. install.sh fetches the latest
   # release, so this is what makes it hand out what is on main rather than
   # whatever was last tagged.
   workflow_run:
@@ -17,8 +15,8 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "tag to release (for example v0.3.0)"
-        required: true
+        description: "tag to release (for example v0.3.0); empty releases main as the next candidate"
+        required: false
 
 # Actions are pinned to a commit SHA rather than a tag. A tag can be moved,
 # and this workflow can publish releases.
@@ -41,18 +39,19 @@ permissions:
 # after a newer one can still replace that newer pending run, so a superseded
 # run releases main's tip itself when its ci passed (#57).
 concurrency:
-  group: release-${{ github.event_name == 'workflow_run' && (github.event.workflow_run.conclusion == 'success' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') && github.event.workflow_run.head_repository.full_name == github.repository && 'auto' || github.run_id) || github.event.inputs.tag || github.ref_name }}
+  group: release-${{ github.event_name == 'workflow_run' && (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository && 'auto' || github.run_id) || github.event.inputs.tag || github.event_name == 'workflow_dispatch' && 'auto' || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
   tag:
     # workflow_run fires for every ci run whose branch is called main, and that
     # includes a pull request from a fork's main. Only a push to this
-    # repository's main, or a run started by hand on it, is a release.
+    # repository's main is a release. devin-issue, whose pushes start nothing,
+    # starts this workflow itself, without a tag.
     if: >-
       github.event_name != 'workflow_run' ||
       (github.event.workflow_run.conclusion == 'success' &&
-      (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') &&
+      github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     permissions:
@@ -100,12 +99,11 @@ jobs:
       - name: decide the tag
         id: decide
         env:
-          EVENT: ${{ github.event_name }}
-          GIVEN: ${{ github.event.inputs.tag || github.ref_name }}
+          GIVEN: ${{ github.event.inputs.tag || github.event_name == 'push' && github.ref_name || '' }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          if [ "$EVENT" != workflow_run ]; then
+          if [ -n "$GIVEN" ]; then
             # A dispatch input is free text. Anything but a version would be
             # released under that name, with --latest.
             if ! printf '%s\n' "$GIVEN" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$'; then

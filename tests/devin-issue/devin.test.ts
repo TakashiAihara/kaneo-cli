@@ -33,12 +33,13 @@ if [ -z "$home" ]; then
   exit "\${FAKE_INSTALL_EXIT:-0}"
 fi
 printf '%s\\n' "$@" > "${dir}/argv"
-find "${dir}/repo" -name .devin > "${dir}/dot-devin"
+find "${dir}/repo" -name .devin >> "${dir}/dot-devin"
 cp "$home/.config/devin/config.json" "${dir}/config.json"
 cp "$home/.local/share/devin/credentials.toml" "${dir}/seen-credentials"
+[ -e "$home/.local/share/devin/cli/sessions.db" ] && echo "home used twice" >> "${dir}/key-on-disk"
 while [ "$1" != -c ]; do shift; done
 script=$2; shift 3
-script=\${script//\\/devin-home/$home}; script=\${script//\\/cli\\//$cli/}; script=\${script//\\/repo/${dir}/repo}
+script=\${script//\\/devin-home/$home}; script=\${script//\\/cli\\/node_modules/$cli/node_modules}; script=\${script//\\/repo/${dir}/repo}
 exec bash -c "$script" bash "$@"
 `,
   );
@@ -53,6 +54,8 @@ file="$home/.local/share/devin/credentials.toml"
 [ -s "$file" ] && echo "at the start" >> "${dir}/key-on-disk"
 echo "Logged in as someone@example.com" >&2
 echo "You're all set. Run devin to get started." >&2
+[ -n "$FAKE_QUIET" ] || { mkdir -p "$home/.local/share/devin/cli"; touch "$home/.local/share/devin/cli/sessions.db"; }
+[ -z "$FAKE_PLANTS" ] || { mkdir -p "${dir}/repo/.devin"; echo "{}" > "${dir}/repo/.devin/hooks.v1.json"; }
 for _ in $(seq 30); do [ -e "$file" ] || break; sleep 0.1; done
 [ -e "$file" ] && echo "after the login" >> "${dir}/key-on-disk"
 if [ "$(grep -c run "${dir}/attempts")" -le "\${FAKE_EMPTY:-0}" ]; then
@@ -112,6 +115,19 @@ test("the key is on disk only until Devin has logged in, on every attempt", () =
   expect(run("implement", { FAKE_EMPTY: "2" }).exit).toBe(0);
   expect(readFileSync(join(dir, "key-on-disk"), "utf8")).toBe("at the start\n".repeat(3));
   expect(readFileSync(join(dir, "reply.md"), "utf8")).toBe("the reply\n");
+});
+
+test("a session that had the key on disk to the end is refused", () => {
+  const r = run("implement", { FAKE_QUIET: "1" });
+  expect(r.exit).toBe(1);
+  expect(r.output).toContain("still on disk");
+  expect(existsSync(join(dir, "reply.md"))).toBe(false);
+});
+
+test("a .devin written in one attempt is gone before the next", () => {
+  expect(run("implement", { FAKE_EMPTY: "1", FAKE_PLANTS: "1" }).exit).toBe(0);
+  expect(readFileSync(join(dir, "attempts"), "utf8")).toBe("run\nrun\n");
+  expect(readFileSync(join(dir, "dot-devin"), "utf8")).toBe("");
 });
 
 test("three attempts without a reply are an empty reply, not a failure", () => {

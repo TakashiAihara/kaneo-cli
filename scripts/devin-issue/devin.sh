@@ -34,12 +34,57 @@ if [ "${GITHUB_ACTIONS:-}" = true ]; then echo "::add-mask::$key"; fi
 umask 077
 mkdir -p "$LOGS"
 session=$(mktemp -d "$LOGS/$mode-XXXXXX")
-home=$(mktemp -d)
-trap 'rm -rf "$home"' EXIT
-mkdir -p "$home/.local/share/devin" "$home/.config/devin" "$home/out"
-printf 'windsurf_api_key = "%s"\napi_server_url = "https://server.codeium.com"\ndevin_webapp_host = "app.devin.ai"\ndevin_api_url = "https://api.devin.ai"\n' "$key" > "$home/.local/share/devin/credentials.toml"
-cp "$prompt" "$home/prompt.md"
-cat > "$home/.config/devin/config.json" <<EOF
+homes=$(mktemp -d)
+trap 'rm -rf "$homes"' EXIT
+cp "$prompt" "$session/prompt.md"
+
+# Installed by a container that has no key: a package's install script is
+# someone else's code. Kept for the later sessions of the run.
+cli=$(dirname "$LOGS")/devin-$DEVIN_VERSION
+if [ ! -e "$cli/node_modules/.bin/devin" ]; then
+  mkdir -p "$cli"
+  docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$cli:/cli" "$image" \
+    npm install --prefix /cli --no-audit --no-fund "devin@$DEVIN_VERSION" > "$session/npm.log" 2>&1 \
+    || { cat "$session/npm.log"; echo "::error::could not install devin@$DEVIN_VERSION"; exit 1; }
+fi
+
+read -r -d '' inner <<'EOF' || true
+# Handed back on every way out, so the caller, running as another user, can
+# read and remove what root wrote. The exit status stays the script's own.
+# node_modules is mounted read-only and stays the caller's.
+trap 'chown -R "$3:$4" /devin-home; [ "$5" = ro ] || find /repo -path /repo/node_modules -prune -o -exec chown -h "$3:$4" {} +' EXIT
+key_file=/devin-home/.local/share/devin/credentials.toml
+: > /devin-home/out/stderr.log
+# Devin's read and grep tools reach the whole container, so the key goes as soon
+# as it was used: a second after the session database appears. On 3000.17.27
+# that was 1.7 s after the start, and a model told to read the file at once
+# asked for it after 4 s and found nothing (3 of 3 runs).
+(
+  until [ -e /devin-home/.local/share/devin/cli/sessions.db ]; do sleep 0.1; done
+  sleep 1
+  rm -f "$key_file"
+) & watcher=$!
+rc=0
+timeout -k 30 "$6" /cli/node_modules/.bin/devin --process-model in-process -p --respect-workspace-trust false --permission-mode "$2" --model "$1" --prompt-file /devin-home/prompt.md \
+  < /dev/null > /devin-home/out/reply.md 2> /devin-home/out/stderr.log || rc=$?
+kill "$watcher" 2> /dev/null || true
+# The login banner names the account by its mail address, and the log of a
+# public repository is public.
+sed -i '/Logged in as/d' /devin-home/out/stderr.log
+exit "$rc"
+EOF
+
+# One deadline for all attempts, so a turn has a length the caller can plan on.
+end=$((SECONDS + 2400))
+for attempt in 1 2 3; do
+  # A new home each time: the last one's session database is the sign, above,
+  # that Devin is done with the key.
+  home=$homes/$attempt
+  key_file=$home/.local/share/devin/credentials.toml
+  mkdir -p "$home/.local/share/devin" "$home/.config/devin" "$home/out"
+  printf 'windsurf_api_key = "%s"\napi_server_url = "https://server.codeium.com"\ndevin_webapp_host = "app.devin.ai"\ndevin_api_url = "https://api.devin.ai"\n' "$key" > "$key_file"
+  cp "$prompt" "$home/prompt.md"
+  cat > "$home/.config/devin/config.json" <<EOF
 {
   "auto_update": false,
   "subagents_enabled": false,
@@ -60,79 +105,47 @@ cat > "$home/.config/devin/config.json" <<EOF
 }
 EOF
 
-# Installed by a container that has no key: a package's install script is
-# someone else's code. Kept for the later sessions of the run.
-cli=$(dirname "$LOGS")/devin-$DEVIN_VERSION
-if [ ! -e "$cli/node_modules/.bin/devin" ]; then
-  mkdir -p "$cli"
-  docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$cli:/cli" "$image" \
-    npm install --prefix /cli --no-audit --no-fund "devin@$DEVIN_VERSION" > "$session/npm.log" 2>&1 \
-    || { cat "$session/npm.log"; echo "::error::could not install devin@$DEVIN_VERSION"; exit 1; }
-fi
+  # Devin runs the hooks and MCP servers a repository's .devin names, next to
+  # the key, and no deny rule stops that. An earlier session, or code the checks
+  # ran, could have left one in this copy.
+  find "$repo" -name .devin -not -path "$repo/node_modules/*" -prune -exec rm -rf {} +
 
-# Devin runs the hooks and MCP servers a repository's .devin names, next to the
-# key, and no deny rule stops that. An earlier turn, or code the checks ran,
-# could have left one in this copy.
-find "$repo" -name .devin -not -path "$repo/node_modules/*" -prune -exec rm -rf {} +
-
-read -r -d '' inner <<'EOF' || true
-# Handed back on every way out, so the caller, running as another user, can
-# read and remove what root wrote. The exit status stays the script's own.
-# node_modules is mounted read-only and stays the caller's.
-trap 'chown -R "$3:$4" /devin-home; [ "$5" = ro ] || find /repo -path /repo/node_modules -prune -o -exec chown -h "$3:$4" {} +' EXIT
-credentials=/devin-home/.local/share/devin/credentials.toml
-# In a shell variable, not exported: a file or an environment could be read.
-kept=$(cat "$credentials")
-# One deadline for all attempts, so a turn has a length the caller can plan on.
-end=$((SECONDS + 2400))
-for attempt in 1 2 3; do
   rc=0
-  : > /devin-home/out/stderr.log
-  printf '%s\n' "$kept" > "$credentials"
-  # Devin reads the key once, at the start. Its read and grep tools reach the
-  # whole container, so the file is gone before the model's first turn.
-  (
-    until grep -q "You're all set" /devin-home/out/stderr.log; do sleep 0.1; done
-    rm -f "$credentials"
-  ) & watcher=$!
-  timeout -k 30 $((end - SECONDS)) /cli/node_modules/.bin/devin --process-model in-process -p --respect-workspace-trust false --permission-mode "$2" --model "$1" --prompt-file /devin-home/prompt.md \
-    < /dev/null > /devin-home/out/reply.md 2> /devin-home/out/stderr.log || rc=$?
-  kill "$watcher" 2> /dev/null || true
-  # The login banner names the account by its mail address, and the log of a
-  # public repository is public.
-  sed -i '/Logged in as/d' /devin-home/out/stderr.log
+  # node_modules is not part of the change, so an edit there must not reach the
+  # checks either. No runner variable is passed on.
+  docker run --rm \
+    -v "$repo:/repo:$mount" \
+    -v "$repo/node_modules:/repo/node_modules:ro" \
+    -v "$cli:/cli:ro" \
+    -v "$home:/devin-home" \
+    -e HOME=/devin-home -e XDG_CONFIG_HOME=/devin-home/.config -e XDG_DATA_HOME=/devin-home/.local/share \
+    -w /repo "$image" bash -c "$inner" bash "$MODEL" "$permission" "$(id -u)" "$(id -g)" "$mount" "$((end - SECONDS))" || rc=$?
   echo "devin attempt $attempt: exit $rc after ${SECONDS}s"
-  case "$rc" in
-    124 | 137) echo "::warning::Devin ran into the 40 minute limit"; : > /devin-home/out/reply.md; exit 0 ;;
-  esac
-  [ "$rc" = 0 ] && [ -s /devin-home/out/reply.md ] && exit 0
-  grep -qF 'The model ended its turn without a response' /devin-home/out/stderr.log || break
-  if [ "$attempt" = 3 ] || [ $((end - SECONDS)) -lt 60 ]; then
-    echo "::warning::Devin gave no reply in $attempt attempts"
-    : > /devin-home/out/reply.md
+
+  mkdir "$session/$attempt"
+  cp -R "$home/out/." "$session/$attempt/"
+  for f in "$home"/.local/share/devin/cli/sessions.db*; do
+    if [ -e "$f" ]; then cp "$f" "$session/$attempt/"; fi
+  done
+
+  silent=no
+  if grep -qF 'The model ended its turn without a response' "$home/out/stderr.log"; then silent=yes; fi
+  if [ "$rc" != 0 ] && [ "$rc" != 124 ] && [ "$rc" != 137 ] && [ "$silent" = no ]; then
+    tail -n 30 "$home/out/stderr.log"
+    echo "::error::Devin could not run (exit $rc)"
+    exit 1
+  fi
+  # The sign never came, so the model had the key in reach all along, and
+  # nothing it did can be used.
+  if [ -e "$key_file" ]; then
+    echo "::error::the key was still on disk when Devin ended; it may keep its session database elsewhere now"
+    exit 1
+  fi
+  if [ "$rc" = 0 ] && [ -s "$home/out/reply.md" ]; then
+    cp "$home/out/reply.md" "$reply"
     exit 0
   fi
+  if [ "$silent" = no ] || [ $((end - SECONDS)) -lt 60 ]; then break; fi
 done
-tail -n 30 /devin-home/out/stderr.log
-echo "::error::Devin could not run (exit $rc)"
-exit 1
-EOF
-
-rc=0
-# node_modules is not part of the change, so an edit there must not reach the
-# checks either. No runner variable is passed on.
-docker run --rm \
-  -v "$repo:/repo:$mount" \
-  -v "$repo/node_modules:/repo/node_modules:ro" \
-  -v "$cli:/cli:ro" \
-  -v "$home:/devin-home" \
-  -e HOME=/devin-home -e XDG_CONFIG_HOME=/devin-home/.config -e XDG_DATA_HOME=/devin-home/.local/share \
-  -w /repo "$image" bash -c "$inner" bash "$MODEL" "$permission" "$(id -u)" "$(id -g)" "$mount" || rc=$?
-
-cp "$prompt" "$session/prompt.md"
-cp -R "$home/out/." "$session/"
-for f in "$home"/.local/share/devin/cli/sessions.db*; do
-  if [ -e "$f" ]; then cp "$f" "$session/"; fi
-done
-[ "$rc" = 0 ] || exit 1
-cp "$home/out/reply.md" "$reply"
+echo "::warning::Devin gave no reply (exit $rc after ${SECONDS}s)"
+: > "$reply"
